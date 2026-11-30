@@ -130,7 +130,7 @@ function getUrlParam(name, remove = true) {
 }
 
 // Switch to a new url with the current document state and reload the page if the host and path are the same
-function switchUrl(url, documentState, backend = null) {
+function switchUrl(url, documentState, backend = null, {preserveUnloadWarning = false} = {}) {
     let params  ={state: encodeURIComponent(JSON.stringify(documentState))}
     if (backend) {
         params.backend = backend;
@@ -138,7 +138,9 @@ function switchUrl(url, documentState, backend = null) {
     let server = makeUrl(url, params);
     let oldHost = window.location.host;
     let oldPath = window.location.pathname;
-    window.onbeforeunload = () => {};
+    if (!preserveUnloadWarning) {
+        window.onbeforeunload = () => {};
+    }
     window.location.href = server;
     let serverUrl = new URL(server);
     if (serverUrl.host == oldHost && serverUrl.pathname == oldPath) {

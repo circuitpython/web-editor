@@ -8,9 +8,11 @@ class FileTransferClient extends BLEFileTransferClient {
     constructor(bleDevice, bufferSize, workflow = null) {
         super(bleDevice, bufferSize);
         this._workflow = workflow;
+        this.mutationRevision = 0;
     }
 
     _signalMutatingOp() {
+        this.mutationRevision++;
         if (this._workflow && typeof this._workflow.markMutatingOp === 'function') {
             this._workflow.markMutatingOp();
         }
