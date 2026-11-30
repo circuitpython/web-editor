@@ -1030,17 +1030,13 @@ function loadEditorContents(content, path = null, saved = true) {
     // compartment contents so the next setEditorLanguageForPath call
     // can correctly skip a no-op reconfigure.
     editorLanguagePath = path;
-<<<<<<< HEAD
-    unchanged = editor.state.doc.length;
-    unchangedPath = path;
-=======
     unchanged = saved === true ? editor.state.doc.length : saved === false ? 0 : saved;
+    unchangedPath = path;
     const activeTab = getActiveTab();
     if (activeTab) {
         activeTab.editorState = editor.state;
         activeTab.unchanged = unchanged;
     }
->>>>>>> d404fa5ded26121b555568775942720469143d4a
     //console.log("doc length", unchanged);
 }
 
