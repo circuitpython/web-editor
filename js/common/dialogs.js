@@ -1,4 +1,5 @@
 import {sleep, isIp, switchDevice} from './utilities.js';
+import {BLEFileTransferTimeoutError} from './ble-file-transfer.js';
 import {renderFirmwareSuggestions} from './firmware-check.js';
 import * as focusTrap from 'focus-trap';
 
@@ -353,8 +354,10 @@ function showDeviceInfoError(modal, error) {
     console.error("Unable to read device info:", error);
     const msgElement = modal.querySelector("#message");
     if (msgElement) {
-        msgElement.textContent =
-            "Could not read device information. The connection to the device was lost.";
+        const detail = error instanceof BLEFileTransferTimeoutError
+            ? error.message
+            : "The connection to the device was lost.";
+        msgElement.textContent = `Could not read device information. ${detail}`;
     }
 }
 
@@ -436,23 +439,31 @@ class DiscoveryModal extends GenericModal {
 }
 
 class DeviceInfoModal extends GenericModal {
-        async _getDeviceInfo() {
+    async _getDeviceInfo() {
+        const modal = this._currentModal;
+        const fileHelper = this._fileHelper;
+        modal.querySelector("#message").textContent = "";
         let deviceInfo;
         try {
-            deviceInfo = await this._showBusy(this._fileHelper.versionInfo());
+            deviceInfo = await this._showBusy(fileHelper.versionInfo());
         } catch (error) {
-            showDeviceInfoError(this._currentModal, error);
+            if (this._currentModal === modal && this._fileHelper === fileHelper) {
+                showDeviceInfoError(modal, error);
+            }
             return;
         }
-        this._currentModal.querySelector("#version").textContent = deviceInfo.version;
-        const boardLink = this._currentModal.querySelector("#board");
+        if (this._currentModal !== modal || this._fileHelper !== fileHelper) {
+            return;
+        }
+        modal.querySelector("#version").textContent = deviceInfo.version;
+        const boardLink = modal.querySelector("#board");
         boardLink.href = `https://circuitpython.org/board/${deviceInfo.board_id}/`;
         boardLink.textContent = deviceInfo.board_name;
-        this._currentModal.querySelector("#builddate").textContent = deviceInfo.build_date;
-        this._currentModal.querySelector("#mcuname").textContent = deviceInfo.mcu_name;
-        this._currentModal.querySelector("#boardid").textContent = deviceInfo.board_id;
-        this._currentModal.querySelector("#uid").textContent = deviceInfo.uid;
-        const updateContainer = this._currentModal.querySelector("#firmware-update");
+        modal.querySelector("#builddate").textContent = deviceInfo.build_date;
+        modal.querySelector("#mcuname").textContent = deviceInfo.mcu_name;
+        modal.querySelector("#boardid").textContent = deviceInfo.board_id;
+        modal.querySelector("#uid").textContent = deviceInfo.uid;
+        const updateContainer = modal.querySelector("#firmware-update");
         if (updateContainer) {
             renderFirmwareSuggestions(updateContainer, deviceInfo);
         }

@@ -14,6 +14,7 @@ import { classHighlighter } from "@lezer/highlight";
 import initRuffFormatter, { PositionEncoding, Workspace } from "@astral-sh/ruff-wasm-web";
 import { circuitpythonHighlight } from "./common/circuitpython_highlight.js";
 import { getFileIcon } from "./common/file_dialog.js";
+import { BLEFileTransferTimeoutError } from "./common/ble-file-transfer.js";
 
 import { Terminal } from '@xterm/xterm';
 import { WebLinksAddon } from '@xterm/addon-web-links';
@@ -1231,6 +1232,11 @@ async function saveFileContents(path, savingWorkflow, selection) {
             } catch (e) {
                 console.error(`write failed (attempt ${attempt} of ${MAX_SAVE_RETRIES})`, e, e.stack);
                 if (!saveContextIsCurrent()) {
+                    return false;
+                }
+                if (e instanceof BLEFileTransferTimeoutError) {
+                    setSaved(false);
+                    await showMessage(e.message);
                     return false;
                 }
                 offset = 0;
