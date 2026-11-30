@@ -34,8 +34,5 @@
     "focus-trap": "^8.2.6",
     "idb-keyval": "^6.3.0",
     "jszip": "^3.10.2"
-  },
-  "optionalDependencies": {
-    "@rollup/rollup-linux-x64-gnu": "^4.68.8"
   }
 }
