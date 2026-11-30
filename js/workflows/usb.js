@@ -40,7 +40,7 @@ class USBWorkflow extends Workflow {
     // This is called when a user clicks the main disconnect button
     async disconnectButtonHandler(e) {
         await super.disconnectButtonHandler(e);
-        if (this.connectionStatus()) {
+        if (this._serialDevice || this.connectionStatus()) {
             await this.onDisconnected(null, false);
         }
     }

@@ -8,9 +8,12 @@ class FileTransferClient extends BLEFileTransferClient {
     constructor(bleDevice, bufferSize, workflow = null) {
         super(bleDevice, bufferSize);
         this._workflow = workflow;
+        this.fileChangeAttempts = 0;
     }
 
     _signalMutatingOp() {
+        // Even a failed operation may have changed the board's files.
+        this.fileChangeAttempts++;
         if (this._workflow && typeof this._workflow.markMutatingOp === 'function') {
             this._workflow.markMutatingOp();
         }
