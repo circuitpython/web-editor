@@ -1201,7 +1201,7 @@ async function saveFileContents(path, savingWorkflow, selection) {
             && savingWorkflow.fileHelper === fileHelper && getActiveTab() === tab && tab?.path === tabPath;
         let offset = 0;
         if (fileClient && lastWrite?.fileHelper === fileHelper && lastWrite.path === path
-                && lastWrite.revision === fileClient.mutationRevision) {
+                && lastWrite.fileChangeAttempts === fileClient.fileChangeAttempts) {
             offset = matchingWriteOffset(lastWrite.contents, contents);
         }
         // A failed write may have changed the destination. Retries start at zero.
@@ -1209,14 +1209,14 @@ async function saveFileContents(path, savingWorkflow, selection) {
 
         for (let attempt = 1; attempt <= MAX_SAVE_RETRIES; attempt++) {
             try {
-                const revision = fileClient?.mutationRevision;
+                const attemptsBeforeWrite = fileClient?.fileChangeAttempts;
                 const written = await savingWorkflow.writeFile(path, contents, offset);
                 if (!saveContextIsCurrent()) {
                     return false;
                 }
                 if (written) {
-                    if (fileClient && fileClient.mutationRevision === revision + 1) {
-                        lastWrite = {fileHelper, path, contents, revision: fileClient.mutationRevision};
+                    if (fileClient && fileClient.fileChangeAttempts === attemptsBeforeWrite + 1) {
+                        lastWrite = {fileHelper, path, contents, fileChangeAttempts: fileClient.fileChangeAttempts};
                     }
                     setFilename(path);
                     const saved = editor.state.doc === doc;
