@@ -165,6 +165,19 @@ class BLEWorkflow extends Workflow {
         await super.onDisconnected(e, reconnect);
     }
 
+    async disconnectAfterFileTransferTimeout(client) {
+        if (this.fileHelper?.getFileClient() !== client) {
+            return;
+        }
+        const device = this.bleDevice;
+        this._lastMutatingOpAt = 0;
+        // Remove the workflow's GATT listener before disconnecting so this
+        // intentional reset cannot start an autoreload reconnect.
+        const cleanup = this.onDisconnected(null, false);
+        device.gatt.disconnect();
+        await cleanup;
+    }
+
     async showConnect(documentState) {
         let p = this.connectDialog.open();
         let modal = this.connectDialog.getModal();
