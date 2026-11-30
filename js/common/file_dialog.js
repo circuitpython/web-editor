@@ -623,11 +623,11 @@ class FileDialog extends GenericModal {
     async _handleMoveButton() {
         // Get the new path
         const newFolderDialog = new FileDialog("folder-select", this._showBusy);
-        let hidePaths = new Set();
-        hidePaths.add(this._getSelectedFilePath());
+        const hidePaths = new Set(this._getSelectedFilePath());
         hidePaths.add(this._currentPath);
         let newFolder = await newFolderDialog.open(this._fileHelper, FILE_DIALOG_MOVE, hidePaths, false);
         let errors = false;
+        let movedAny = false;
         if (newFolder) {
             const files = this._getSelectedFilesInfo();
             for (let file of files) {
@@ -635,17 +635,29 @@ class FileDialog extends GenericModal {
                 const filetype = file.filetype == "folder" ? "folder" : "file";
                 const oldPath = this._currentPath + filename;
                 const newPath = newFolder + filename;
-                if (await this._showBusy(this._fileHelper.fileExists(newPath))) {
-                    this._showMessage(`Error moving ${oldPath}. Another ${filetype} with the same name already exists at ${newPath}.`);
+                let errorMessage;
+                try {
+                    if (await this._showBusy(this._fileHelper.fileExists(newPath))) {
+                        errorMessage = `Error moving ${oldPath}. Another ${filetype} with the same name already exists at ${newPath}.`;
+                    } else if (await this._showBusy(this._fileHelper.move(oldPath, newPath))) {
+                        movedAny = true;
+                    } else {
+                        errorMessage = `Error moving ${oldPath} to ${newPath}. Make sure the file you are moving exists.`;
+                    }
+                } catch (error) {
+                    errorMessage = `Error moving ${oldPath} to ${newPath}: ${error?.message ?? String(error)}`;
+                }
+                if (errorMessage) {
                     errors = true;
-                } else if (!(await this._showBusy(this._fileHelper.move(oldPath, newPath)))) {
-                    this._showMessage(`Error moving ${oldPath} to ${newPath}. Make sure the file you are moving exists.`);
-                    errors = true;
+                    await this._showMessage(errorMessage, {plainText: true});
                 }
             }
             if (!errors) {
                 // Go to the new location
                 await this._openFolder(newFolder);
+            } else if (movedAny) {
+                // Update the source list after a partially successful move
+                await this._openFolder();
             }
         }
     }
@@ -773,7 +785,7 @@ class FileDialog extends GenericModal {
                     paths.push(this._currentPath);
                 }
             } else {
-                paths.push(this._currentPath + filename);
+                paths.push(this._currentPath + file.filename);
             }
         }
 

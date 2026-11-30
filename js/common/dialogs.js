@@ -81,9 +81,9 @@ class GenericModal {
         element.innerHTML = value;
     }
 
-    async _showMessage(message) {
+    async _showMessage(message, options) {
         const messageDialog = new MessageModal("message");
-        return await messageDialog.open(message);
+        return await messageDialog.open(message, options);
     }
 
     _addModalLayer(modal) {
@@ -232,11 +232,16 @@ class GenericModal {
 }
 
 class MessageModal extends GenericModal {
-    async open(message) {
+    async open(message, {plainText = false} = {}) {
         let p = super.open();
         const okButton = this._currentModal.querySelector("button.ok-button");
         this._addDialogElement('okButton', okButton, 'click', this._closeModal);
-        this._currentModal.querySelector("#message").innerHTML = message;
+        const messageElement = this._currentModal.querySelector("#message");
+        if (plainText) {
+            messageElement.textContent = message;
+        } else {
+            messageElement.innerHTML = message;
+        }
 
         return p;
     }
