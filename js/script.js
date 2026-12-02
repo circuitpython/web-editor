@@ -1240,15 +1240,19 @@ async function saveFileContents(path, savingWorkflow, selection) {
                     return false;
                 }
                 offset = 0;
-                // If the device cleanly told us the filesystem is held by
-                // someone else (most commonly USB-MSC: the host has
-                // CIRCUITPY mounted), retrying won't help -- surface an
-                // actionable hint immediately and bail. Older CircuitPython
-                // firmware returns 500 for this case, newer firmware
-                // returns 409 Conflict; web-file-transfer.js tags both
-                // with `writeProtected` so we can treat them the same way.
+                // BLE and web file transfers tag explicit read-only
+                // responses so saves can stop without retrying.
                 if (e && e.writeProtected) {
                     setSaved(false);
+                    if (savingWorkflow.type === CONNTYPE.Ble) {
+                        await showMessage(
+                            "The board's filesystem is read-only over Bluetooth. " +
+                            "If USB storage is holding it, eject CIRCUITPY and disconnect USB data " +
+                            "while keeping the board powered, or disable USB Mass Storage in boot.py and reset the board. " +
+                            "Your edits are still here. Save again once the filesystem is writable."
+                        );
+                        return false;
+                    }
                     const learnUrl = e.helpUrl || "https://learn.adafruit.com/getting-started-with-web-workflow-using-the-code-editor/device-setup#disabling-usb-mass-storage-3125964";
                     const learnLabel = e.helpLabel || "Disabling USB Mass Storage (Adafruit Learn)";
                     // MessageModal renders via innerHTML, so real markup

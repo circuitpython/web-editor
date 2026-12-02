@@ -146,6 +146,14 @@ class FileTransferClient extends BLEFileTransferClient {
                 this._signalMutatingOp();
             }
             result = await operation();
+        } catch (error) {
+            // The BLE library rejects with a string for STATUS_ERROR_READONLY.
+            if (mutating && error === "Filesystem is read-only") {
+                const writeProtectedError = new Error(error);
+                writeProtectedError.writeProtected = true;
+                throw writeProtectedError;
+            }
+            throw error;
         } finally {
             this._fileRequestInProgress = false;
         }
@@ -180,19 +188,9 @@ class FileTransferClient extends BLEFileTransferClient {
     }
 
     async readOnly() {
-        let readonly = false;
+        // The BLE protocol reports read-only status on a file operation.
+        // Keep writes available so users can save once they release the drive.
         return false;
-        // Check if the device is read only
-        console.log("Checking if device is read only");
-        // Attempt to write a 0-byte temp file and remove it
-        const testPath = '/._ble_readonly_check';
-        try {
-            await this.writeFile(testPath, 0, new Uint8Array(0));
-            await this.deleteFile(testPath);
-        } catch (e) {
-            readonly = true;
-        }
-        return readonly;
     }
 
     async versionInfo() {
