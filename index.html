@@ -62,6 +62,27 @@
             </div>
             <div class="bottom-bar"></div>
         </header>
+        <div id="mobile-editor-bar">
+            <div id="mobile-menu">
+                <div class="menu-toggle">
+                    <button id="mobile-menu-button" type="button" aria-label="Editor menu"
+                        aria-controls="mobile-menu-contents" aria-expanded="false">
+                        <i class="fa fa-bars" aria-hidden="true"></i>
+                    </button>
+                </div>
+            </div>
+            <button type="button" class="purple-button btn-save-run">Save + Run<i class="fa-solid fa-play"></i></button>
+            <div class="clear"></div>
+            <nav id="mobile-menu-contents" class="hidden" aria-label="Mobile Menu">
+                <ul>
+                    <li><a class="btn-new">New<i class="fa-solid fa-plus"></i></a></li>
+                    <li><a class="btn-open">Open<i class="fa-solid fa-folder-open"></i></a></li>
+                    <li><a class="btn-format">Format<i class="fa-solid fa-wand-magic-sparkles"></i></a></li>
+                    <li><a class="btn-save">Save<i class="fa-solid fa-floppy-disk"></i></a></li>
+                    <li><a class="btn-save-as">Save As<i class="fa-solid fa-download"></i></a></li>
+                </ul>
+            </nav>
+        </div>
         <div id="main-content">
             <div id="editor-page" class="active">
                 <div id="editor-bar">
@@ -71,27 +92,6 @@
                     <button class="purple-button btn-save">Save<i class="fa-solid fa-floppy-disk"></i></button>
                     <button class="purple-button btn-save-as">Save As<i class="fa-solid fa-download"></i></button>
                     <button class="purple-button btn-save-run">Save + Run<i class="fa-solid fa-play"></i></button>
-                </div>
-                <div id="mobile-editor-bar">
-                    <div id="mobile-menu">
-                        <div class="menu-toggle">
-                            <button id="mobile-menu-button" type="button" aria-label="Editor menu"
-                                aria-controls="mobile-menu-contents" aria-expanded="false">
-                                <i class="fa fa-bars" aria-hidden="true"></i>
-                            </button>
-                        </div>
-                    </div>
-                    <a class="purple-button btn-save-run">Save + Run<i class="fa-solid fa-play"></i></a>
-                    <div class="clear"></div>
-                    <nav id="mobile-menu-contents" class="hidden" aria-label="Mobile Menu">
-                        <ul>
-                            <li><a class="btn-new">New<i class="fa-solid fa-plus"></i></a></li>
-                            <li><a class="btn-open">Open<i class="fa-solid fa-folder-open"></i></a></li>
-                            <li><a class="btn-format">Format<i class="fa-solid fa-wand-magic-sparkles"></i></a></li>
-                            <li><a class="btn-save">Save<i class="fa-solid fa-floppy-disk"></i></a></li>
-                            <li><a class="btn-save-as">Save As<i class="fa-solid fa-download"></i></a></li>
-                        </ul>
-                    </nav>
                 </div>
                 <div id="editor-tabs-wrapper">
                     <div id="editor-tabs" role="tablist" aria-label="Open files"></div>

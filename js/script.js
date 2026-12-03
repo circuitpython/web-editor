@@ -567,7 +567,7 @@ btnFormat.forEach((element) => {
     element.addEventListener('click', async function(e) {
         e.preventDefault();
         e.stopPropagation();
-        await formatCurrentFile();
+        if (await formatCurrentFile()) showEditor();
     });
 });
 
@@ -666,10 +666,12 @@ async function openFile() {
             }
             const existingTab = findTabByPath(path);
             if (existingTab) {
+                showEditor();
                 activateEditorTab(existingTab.id);
                 return;
             }
             const contents = await workflow.readFile(path);
+            showEditor();
             loadFileContents(path, contents);
         });
     }
@@ -738,6 +740,7 @@ async function saveFile() {
 
 async function newFile() {
     if (await checkConnected()) {
+        showEditor();
         createEditorTab(null, "", true, true);
     }
 }
