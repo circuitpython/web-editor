@@ -432,40 +432,38 @@ except ImportError:
 
     async saveFile(path = null) {
         if (path == null) {
-            if (this.currentFilename != null) {
-                path = this.currentFilename;
-            } else {
-                path = await this.saveFileAs();
+            if (this.currentFilename == null) {
+                // Save As performs the write itself. Do not write a new
+                // document a second time after its dialog completes.
+                return (await this.saveFileAs()) != null;
             }
+            path = this.currentFilename;
         }
-        // Use loose equality so an undefined return from saveFileAs (e.g., dialog
-        // canceled or rejected) is treated the same as null and does not get
-        // forwarded to writeFile, where it would crash in _splitPath. See #327.
-        if (path != null) {
-            // Propagate the actual save result so Save+Run and other callers
-            // can avoid taking follow-up actions (soft-restart, import) when
-            // the underlying PUT failed. _saveFileContents returns false on
-            // exhausted retries; treating only an explicit `false` as failure
-            // keeps backwards compatibility with older saveFileFunc callbacks
-            // that returned undefined on success (issue #460).
-            const result = await this._saveFileContents(path);
-            return result !== false;
-        }
-        return false;
+        // Pass write failures back to Save+Run so it can skip the restart.
+        // Older save callbacks returned undefined on success (issue #460).
+        return (await this._saveFileContents(path)) !== false;
     }
 
-    async saveFileAs() {
-        let path = await this.saveFileDialog();
+    async saveFileAs({suggestedFilename, verifyTarget} = {}) {
+        const path = await this.saveFileDialog({suggestedFilename});
         // Normalize undefined to null so callers can use a single check.
         if (path == null) {
             return null;
         }
+        // Optional synchronous guard for callers that own a particular
+        // editor/connection snapshot while the user chooses a destination.
+        verifyTarget?.(path);
         // check if filename exists
         if (path != this.currentFilename && await this.fileExists(path) && !window.confirm("Overwrite existing file '" + path + "'?")) {
             return null;
         }
+        // Existence checks and the overwrite prompt may have outlived the
+        // caller's target. Check again immediately before starting the save.
+        verifyTarget?.(path);
+        if (!await this.saveFile(path)) {
+            return null;
+        }
         this.currentFilename = path;
-        await this.saveFile(path);
         return path;
     }
 
@@ -488,8 +486,8 @@ except ImportError:
     }
 
     // Open a file dialog and return the path or null if canceled
-    async saveFileDialog() {
-        return await this._fileDialog.open(this.fileHelper, FILE_DIALOG_SAVE);
+    async saveFileDialog({suggestedFilename} = {}) {
+        return await this._fileDialog.open(this.fileHelper, FILE_DIALOG_SAVE, null, true, {suggestedFilename});
     }
 
     async openFileDialog(callback) {

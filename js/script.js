@@ -1,7 +1,7 @@
 import { basicSetup } from "codemirror";
 import { EditorView, keymap } from "@codemirror/view";
 import { EditorState, Compartment } from "@codemirror/state";
-import { indentWithTab } from "@codemirror/commands"
+import { indentWithTab, isolateHistory, undo } from "@codemirror/commands";
 import { python } from "@codemirror/lang-python";
 import { json } from "@codemirror/lang-json";
 import { html } from "@codemirror/lang-html";
@@ -30,8 +30,10 @@ import { Settings } from './common/settings.js';
 import { CONNTYPE } from './constants.js';
 import './layout.js'; // load for side effects only
 import { setupPlotterChart } from "./common/plotter.js";
-import { mainContent, showSerial, refitTerminal } from './layout.js';
+import { mainContent, showEditor, showSerial, refitTerminal } from './layout.js';
 import { registerPWA } from "./common/pwa.js";
+import { createAskAi } from "./common/ask-ai.js";
+import { mountAskAiSettings } from "./common/ask-ai-settings.js";
 
 registerPWA();
 
@@ -55,6 +57,9 @@ let currentEditorPath = null;
 let nextEditorTabId = 1;
 let editorTabs = [];
 let activeEditorTabId = null;
+let askAiPanel = null;
+let undoAiEditButton = null;
+const tabsWithAiUndo = new WeakSet();
 
 const btnRestart = document.querySelector('.btn-restart');
 const btnHalt = document.querySelector('.btn-halt');
@@ -78,7 +83,9 @@ const editorTabSelect = document.getElementById('editor-tab-select');
 const messageDialog = new MessageModal("message");
 const connectionType = new ButtonValueDialog("connection-type");
 const closeTabDialog = new UnsavedDialog("unsaved");
-const settings = new Settings();
+const localAi = import.meta.env.DEV && import.meta.env.MODE === "ai"
+    && ["localhost", "127.0.0.1"].includes(window.location.hostname);
+const settings = new Settings(localAi ? mountAskAiSettings : null);
 
 const DEFAULT_EDITOR_FONT_SIZE = 16;
 const MIN_EDITOR_FONT_SIZE = 8;
@@ -407,6 +414,7 @@ function renderEditorTabs() {
     editorTabsElement.replaceChildren(...tabButtons);
     renderEditorTabSelect();
     mainContent.classList.toggle("unsaved", !!getActiveTab() && isDirty());
+    updateAiUndoButton();
 }
 
 function renderEditorTabSelect() {
@@ -646,11 +654,14 @@ btnInfo.addEventListener('click', async function(e) {
     }
 });
 
-btnSettings.addEventListener('click', async function(e) {
+async function showEditorSettings() {
     if (await settings.showDialog()) {
         applySettings();
     }
-});
+    askAiPanel?.refreshSettings();
+}
+
+btnSettings.addEventListener('click', showEditorSettings);
 
 // Basic functions used for buttons and hotkeys
 async function openFile() {
@@ -689,22 +700,30 @@ async function initFormatter() {
     return formatterInitPromise;
 }
 
+async function formatPythonSource(source) {
+    await initFormatter();
+    return formatterWorkspace.format(source);
+}
+
 async function formatCurrentFile() {
-    if (!isPythonFilePath(currentEditorPath)) {
+    const path = currentEditorPath;
+    if (!isPythonFilePath(path)) {
         await showMessage("Format is only available for Python files.");
         return false;
     }
 
+    const tab = getActiveTab();
+    const doc = editor.state.doc;
     try {
-        await initFormatter();
-        const contents = editor.state.doc.sliceString(0);
-        const formatted = formatterWorkspace.format(contents);
+        const contents = doc.toString();
+        const formatted = await formatPythonSource(contents);
+        if (getActiveTab() !== tab || editor.state.doc !== doc || currentEditorPath !== path) return false;
 
         if (formatted !== contents) {
             editor.dispatch({
                 changes: {
                     from: 0,
-                    to: editor.state.doc.length,
+                    to: doc.length,
                     insert: formatted,
                 },
             });
@@ -1052,6 +1071,7 @@ function loadEditorContents(content, path = null, saved = true) {
     unchanged = saved === true ? editor.state.doc.length : saved === false ? 0 : saved;
     const activeTab = getActiveTab();
     if (activeTab) {
+        tabsWithAiUndo.delete(activeTab);
         activeTab.editorState = editor.state;
         activeTab.unchanged = unchanged;
     }
@@ -1355,8 +1375,9 @@ async function onTextChange(update) {
         unchanged = 0;
     }
 
-    setSaved(false);
     const activeTab = getActiveTab();
+    if (activeTab) tabsWithAiUndo.delete(activeTab);
+    setSaved(false);
     if (activeTab) {
         activeTab.unchanged = unchanged;
         activeTab.editorState = update.state;
@@ -1468,10 +1489,105 @@ function applySettings() {
 
 }
 
+function captureAiSource() {
+    const tab = getActiveTab();
+    if (!tab || !isPythonFilePath(tab.path)) {
+        throw new Error("Open a Python file or start a new document first.");
+    }
+    const doc = editor.state.doc;
+    return {source: doc.toString(), snapshot: {tab, path: tab.path, doc}};
+}
+
+function verifyAiTarget(snapshot, signal) {
+    signal.throwIfAborted();
+    if (getActiveTab() !== snapshot.tab || snapshot.tab.path !== snapshot.path || editor.state.doc !== snapshot.doc) {
+        throw new Error("The editor changed while the AI was working. Select Apply again to use the current code.");
+    }
+}
+
+function applyAiSource(snapshot, source) {
+    const replacement = editor.state.toText(source);
+    if (replacement.eq(snapshot.doc)) return false;
+    editor.dispatch({
+        changes: {from: 0, to: snapshot.doc.length, insert: replacement},
+        annotations: isolateHistory.of("full"),
+    });
+    tabsWithAiUndo.add(snapshot.tab);
+    updateAiUndoButton();
+    if (!document.getElementById("editor-page").classList.contains("active")) showEditor();
+    return true;
+}
+
+async function saveAiFileAs(snapshot, suggestedFilename, signal) {
+    if (!await checkConnected()) return null;
+    verifyAiTarget(snapshot, signal);
+    const savingWorkflow = workflow;
+    const selection = workflowSelection;
+    const fileHelper = savingWorkflow.fileHelper;
+    return savingWorkflow.saveFileAs({
+        suggestedFilename,
+        verifyTarget() {
+            verifyAiTarget(snapshot, signal);
+            if (workflow !== savingWorkflow || workflowSelection !== selection
+                    || savingWorkflow.fileHelper !== fileHelper || !savingWorkflow.connectionStatus()) {
+                throw new Error("The board connection changed during Save As. Select Apply again to retry.");
+            }
+        },
+    });
+}
+
+async function applyAiResult(snapshot, {source, format, saveAs}, signal) {
+    verifyAiTarget(snapshot, signal);
+    if (format) {
+        try {
+            source = await formatPythonSource(source ?? snapshot.doc.toString());
+        } catch (error) {
+            throw new Error(`Could not format the Python code. ${error.message || error}`);
+        }
+        verifyAiTarget(snapshot, signal);
+    }
+
+    const changed = source !== null && applyAiSource(snapshot, source);
+    let message = "";
+    if (changed) message = format ? "Formatted the Python code." : `Updated ${getTabLabel(snapshot.tab)} in the editor.`;
+    else if (format) message = "The code is already formatted.";
+    else if (source !== null) message = "The AI returned the same code.";
+
+    if (saveAs !== null) {
+        const saveSnapshot = {...snapshot, doc: editor.state.doc};
+        const path = await saveAiFileAs(saveSnapshot, saveAs, signal);
+        const saveMessage = path ? `Saved as ${path}.` : "Save As closed.";
+        return message ? `${message} ${saveMessage}` : saveMessage;
+    }
+    return message || "The AI returned no edit or editor command.";
+}
+
+function updateAiUndoButton() {
+    if (undoAiEditButton) undoAiEditButton.hidden = !tabsWithAiUndo.has(getActiveTab());
+}
+
+function mountAiUndoButton() {
+    undoAiEditButton = document.createElement("button");
+    undoAiEditButton.type = "button";
+    undoAiEditButton.id = "undo-ai-edit";
+    undoAiEditButton.className = "purple-button";
+    undoAiEditButton.textContent = "Undo AI edit";
+    undoAiEditButton.hidden = true;
+    undoAiEditButton.addEventListener("click", () => {
+        if (tabsWithAiUndo.has(getActiveTab()) && undo(editor)) editor.focus();
+    });
+    document.getElementById("editor").before(undoAiEditButton);
+}
+
 document.addEventListener('DOMContentLoaded', async (event) => {
     await setupXterm();
     applySettings();
     updateUIConnected(false);
+    if (localAi) {
+        mountAiUndoButton();
+        askAiPanel = createAskAi({captureSource: captureAiSource, applyResult: applyAiResult,
+            openSettings: showEditorSettings});
+    }
     getConnectButtons().forEach((element) => {
         element.addEventListener('click', async function(e) {
             e.preventDefault();
@@ -1509,7 +1625,7 @@ document.addEventListener('DOMContentLoaded', async (event) => {
                 await workflow.showConnect(getDocState());
             }
         }
-    } else {
+    } else if (!localAi) {
         await checkConnected();
     }
 });

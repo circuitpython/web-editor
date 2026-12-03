@@ -1,9 +1,11 @@
 import {GenericModal} from './dialogs.js';
 
 class SettingsDialog extends GenericModal {
-    constructor(modalId, settingsData) {
+    constructor(modalId, settingsData, mountExtra) {
         super(modalId);
         this._settingsData = settingsData;
+        this._mountExtra = mountExtra;
+        this._cleanupExtra = null;
         this._settings = {}
     }
 
@@ -33,7 +35,16 @@ class SettingsDialog extends GenericModal {
             contentDiv.appendChild(control);
         }
 
+        if (this._currentModal?.contains(contentDiv)) {
+            this._cleanupExtra = this._mountExtra?.(contentDiv);
+        }
         return p;
+    }
+
+    _closeModal() {
+        this._cleanupExtra?.();
+        this._cleanupExtra = null;
+        super._closeModal();
     }
 
     async _handleOkButton() {
@@ -92,7 +103,7 @@ class SettingsDialog extends GenericModal {
 
 class Settings {
     // This is a class that handles loading/saving settings as well as providing a settings dialog
-    constructor() {
+    constructor(mountExtra = null) {
         // This will hold the layout/save data for the settings
         this._settingsData = [
             { key: 'theme', type: 'select', label: 'Editor Theme', icon: 'palette', options: ['dark', 'light'], default: 'dark' },
@@ -101,7 +112,7 @@ class Settings {
         this._settings = {};
         this._loadSettings();
 
-        this._settingsDialog = new SettingsDialog('settings', this._settingsData);
+        this._settingsDialog = new SettingsDialog('settings', this._settingsData, mountExtra);
     }
 
     _loadSettings() {
