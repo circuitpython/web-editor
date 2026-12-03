@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:ai": "vite --config vite.ai.config.js --mode ai",
     "build": "vite build",
     "preview": "vite preview"
   },
