@@ -120,7 +120,7 @@ class FileDialog extends GenericModal {
         return "bin";
     }
 
-    async open(fileHelper, type, hidePaths = null, allowMultiple = true) {
+    async open(fileHelper, type, hidePaths = null, allowMultiple = true, {suggestedFilename} = {}) {
         if (![FILE_DIALOG_OPEN, FILE_DIALOG_SAVE, FILE_DIALOG_MOVE, FILE_DIALOG_COPY].includes(type)) {
             return;
         }
@@ -180,6 +180,12 @@ class FileDialog extends GenericModal {
         this._progressDialog = new ProgressDialog("progress");
 
         await this._openFolder();
+        if (type == FILE_DIALOG_SAVE && typeof suggestedFilename === "string" && this.isOpen()) {
+            // Folder loading clears the field, so prefill only after it is
+            // ready, using the same value setter and validation as typing.
+            this._setElementValue('fileNameField', suggestedFilename);
+            this._handleFilenameUpdate();
+        }
 
         return p;
     }
