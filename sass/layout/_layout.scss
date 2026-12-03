@@ -23,7 +23,7 @@
     }
 }
 
-#page-separator, #serial-ai-separator {
+#page-separator, #editor-ai-separator {
     display: none;
     align-items: center;
     justify-content: center;
@@ -73,19 +73,24 @@
         }
     }
 
-    // With AI hidden, Serial keeps its original place in the main flex row.
-    #auxiliary-pages {
+    // With AI hidden, Editor keeps its original place in the main flex row.
+    #editor-pages {
+        --editor-ai-separator-size: 8px;
         display: contents;
         min-height: 0;
         min-width: 0;
+
+        @media (pointer: coarse) {
+            --editor-ai-separator-size: 12px;
+        }
     }
 
     #ai-page[hidden] {
         display: none;
     }
 
-    #serial-ai-separator {
-        flex: 0 0 8px;
+    #editor-ai-separator {
+        flex: 0 0 var(--editor-ai-separator-size);
         cursor: row-resize;
         touch-action: none;
         user-select: none;
@@ -99,21 +104,17 @@
             outline: 2px solid $purple;
             outline-offset: -2px;
         }
-
-        @media (pointer: coarse) {
-            flex-basis: 12px;
-        }
     }
 
     &.ai-layout {
-        #auxiliary-pages {
+        #editor-pages {
             display: flex;
             flex: 1 1 100%;
             flex-direction: column;
             overflow: hidden;
         }
 
-        #serial-page.active, #ai-page:not([hidden]) {
+        #editor-page.active, #ai-page:not([hidden]) {
             display: flex;
             flex: 1 1 0%;
             flex-direction: column;
@@ -122,16 +123,17 @@
             overflow: hidden;
         }
 
-        #auxiliary-pages.has-serial-ai-split {
-            > #serial-page.active {
-                flex-grow: var(--serial-ai-split, .5);
-            }
+        #serial-page.active {
+            overflow: hidden;
+        }
 
+        #editor-pages.has-editor-ai-split {
             > #ai-page:not([hidden]) {
-                flex-grow: calc(1 - var(--serial-ai-split, .5));
+                flex: 0 1 var(--ai-panel-height, auto);
+                max-height: calc((100% - var(--editor-ai-separator-size)) * .8);
             }
 
-            > #serial-ai-separator:not([hidden]) {
+            > #editor-ai-separator:not([hidden]) {
                 display: flex;
             }
         }
@@ -355,13 +357,27 @@
     }
 
     &.settings-dialog {
+        max-height: calc(var(--vh, 1vh) * 100 - 16px);
+
+        &.is--visible {
+            display: flex;
+            flex-direction: column;
+        }
+
+        > .buttons {
+            flex: none;
+        }
+
         #settings-content {
             padding-top: 10px;
             display: grid;
             grid-template-columns: max-content minmax(120px, 1fr);
             gap: 12px 20px;
             align-items: center;
+            min-height: 0;
             min-width: 300px;
+            overflow-y: auto;
+
             label {
                 i {
                     margin-right: 3px;
@@ -370,6 +386,15 @@
             }
             input, select {
                 width: 100%;
+            }
+        }
+
+        @media (max-width: $screen-xs-max) {
+            width: min(400px, calc(100% - 16px));
+
+            #settings-content {
+                grid-template-columns: max-content minmax(0, 1fr);
+                min-width: 0;
             }
         }
     }
@@ -429,14 +454,15 @@
 
     .layout #footer-bar {
         .purple-button {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
             font-size: 0;
-            margin-right: 0.35em;
-            padding-left: 0.75em;
-            padding-right: 0.75em;
+            padding: 8px;
 
             i {
                 font-size: 16px;
-                margin-left: 0;
+                padding-left: 0;
             }
         }
 
@@ -453,8 +479,6 @@
 
             .purple-button {
                 margin-left: 5px;
-                margin-right: 0;
-                padding: 8px;
             }
 
             #connection-indicator {

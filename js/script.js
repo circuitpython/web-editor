@@ -538,16 +538,14 @@ if (editorTabSelect) {
 function handleMobileToggle(event) {
     event.preventDefault();
 
-    var menuContainer = document.getElementById('mobile-menu-contents');
+    const menuButton = document.getElementById('mobile-menu-button');
+    const menuContainer = document.getElementById('mobile-menu-contents');
+    const expanded = !menuContainer.classList.toggle('hidden');
+    menuButton.setAttribute('aria-expanded', String(expanded));
 
-    menuContainer.classList.toggle('hidden');
-
-    var menuIcon = document.querySelector('#mobile-menu-button > i');
-    if (menuContainer.classList.contains('hidden')) {
-        menuIcon.classList.replace('fa-times', 'fa-bars');
-    } else {
-        menuIcon.classList.replace('fa-bars', 'fa-times');
-    }
+    const menuIcon = menuButton.querySelector('i');
+    menuIcon.classList.toggle('fa-bars', !expanded);
+    menuIcon.classList.toggle('fa-times', expanded);
 }
 
 // New Link/Button (Mobile and Desktop Layout)
@@ -573,7 +571,7 @@ btnFormat.forEach((element) => {
     element.addEventListener('click', async function(e) {
         e.preventDefault();
         e.stopPropagation();
-        await formatCurrentFile();
+        if (await formatCurrentFile()) showEditor();
     });
 });
 
@@ -672,10 +670,12 @@ async function openFile() {
             }
             const existingTab = findTabByPath(path);
             if (existingTab) {
+                showEditor();
                 activateEditorTab(existingTab.id);
                 return;
             }
             const contents = await workflow.readFile(path);
+            showEditor();
             loadFileContents(path, contents);
         });
     }
@@ -744,6 +744,7 @@ async function saveFile() {
 
 async function newFile() {
     if (await checkConnected()) {
+        showEditor();
         createEditorTab(null, "", true, true);
     }
 }

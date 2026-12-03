@@ -9,9 +9,12 @@ const editorPage = document.getElementById('editor-page');
 const serialPage = document.getElementById('serial-page');
 const pageSeparator = document.getElementById('page-separator');
 let aiPage = null;
-let auxiliaryPages = null;
-let serialAiSeparator = null;
-let customSerialAiSplit = null;
+let editorPages = null;
+let editorAiSeparator = null;
+let customEditorAiSplit = null;
+let onAiShow = null;
+let editorPaneBeforeSerial = null;
+let serialHiddenForNarrow = false;
 let btnModeAi = null;
 let editorSplitRatio = 0.5;
 let terminalRefitPending = false;
@@ -27,6 +30,7 @@ const UPDATE_TYPE_AI = 3;
 const MINIMUM_COLS = 2;
 const MINIMUM_ROWS = 1;
 const MINIMUM_STACK_SHARE = 0.2;
+const MINIMUM_AI_STACK_HEIGHT = 96;
 const NARROW_LAYOUT_WIDTH = 768;
 
 function isEditorVisible() {
@@ -41,11 +45,34 @@ function isAiVisible() {
     return !!aiPage && aiPage.classList.contains('active');
 }
 
+function isEditorPaneVisible() {
+    return isEditorVisible() || isAiVisible();
+}
+
 function setAiVisible(visible, {remember = false} = {}) {
     if (!aiPage) return;
+    const opening = visible && !isAiVisible();
     aiPage.classList.toggle('active', visible);
     aiPage.hidden = !visible;
     if (remember) saveSetting(SETTING_AI_VISIBLE, visible);
+    if (opening) onAiShow?.();
+}
+
+function restoreEditorPane() {
+    if (!editorPaneBeforeSerial) return false;
+    const {editor, ai} = editorPaneBeforeSerial;
+    editorPaneBeforeSerial = null;
+    editorPage.classList.toggle('active', editor);
+    setAiVisible(ai);
+    return true;
+}
+
+function restoreEditorForAi() {
+    if (restoreEditorPane()) return;
+    if (mainContent.offsetWidth < NARROW_LAYOUT_WIDTH && isSerialVisible()
+            && loadSetting(SETTING_EDITOR_VISIBLE, true)) {
+        editorPage.classList.add('active');
+    }
 }
 
 // Keep the panel mounted so hiding it preserves its prompt and suggestion.
@@ -53,13 +80,14 @@ export function mountAiPanel(panel, onShow) {
     if (aiPage) throw new Error('The AI panel is already mounted.');
     aiPage = panel;
     aiPage.id = 'ai-page';
-    setAiVisible(loadSetting(SETTING_AI_VISIBLE, false) === true);
+    onAiShow = onShow;
 
-    auxiliaryPages = document.createElement('div');
-    auxiliaryPages.id = 'auxiliary-pages';
-    serialPage.before(auxiliaryPages);
-    serialAiSeparator = createSerialAiSeparator();
-    auxiliaryPages.append(serialPage, serialAiSeparator, aiPage);
+    editorPages = document.createElement('div');
+    editorPages.id = 'editor-pages';
+    editorPage.before(editorPages);
+    editorAiSeparator = createEditorAiSeparator();
+    editorPages.append(editorPage, editorAiSeparator, aiPage);
+    new ResizeObserver(renderEditorAiSplit).observe(editorPage);
 
     btnModeAi = document.createElement('button');
     btnModeAi.type = 'button';
@@ -69,16 +97,18 @@ export function mountAiPanel(panel, onShow) {
     btnModeAi.setAttribute('aria-controls', aiPage.id);
     btnModeAi.title = 'Show or hide the AI panel';
     btnModeAi.addEventListener('click', toggleAi);
-    btnModeSerial.after(btnModeAi);
+    btnModeEditor.after(btnModeAi);
     document.getElementById('footer-bar').classList.add('has-ai-panel');
+    const savedVisible = loadSetting(SETTING_AI_VISIBLE, false) === true;
+    if (savedVisible) restoreEditorForAi();
+    setAiVisible(savedVisible);
     updatePageLayout();
-    if (isAiVisible()) onShow?.();
 
     function show() {
         if (isAiVisible()) return;
+        restoreEditorForAi();
         setAiVisible(true, {remember: true});
         updatePageLayout(UPDATE_TYPE_AI);
-        onShow?.();
     }
 
     function hide() {
@@ -95,28 +125,40 @@ export function mountAiPanel(panel, onShow) {
     return {show, hide, toggle: toggleAi};
 }
 
-function getSerialAiSplit() {
-    return customSerialAiSplit ?? (mainContent.offsetWidth < NARROW_LAYOUT_WIDTH ? 0.6 : 0.5);
+function getEditorAiHeight() {
+    return editorPages.clientHeight - editorAiSeparator.offsetHeight;
 }
 
-function renderSerialAiSplit() {
-    const share = getSerialAiSplit();
-    auxiliaryPages.style.setProperty('--serial-ai-split', share);
-    serialAiSeparator.setAttribute('aria-valuenow', String(Math.round(share * 100)));
+function getMaximumEditorShare(height) {
+    return Math.max(MINIMUM_STACK_SHARE, 1 - MINIMUM_AI_STACK_HEIGHT / height);
 }
 
-function createSerialAiSeparator() {
+function renderEditorAiSplit() {
+    if (editorAiSeparator.hidden) return;
+    const height = getEditorAiHeight();
+    if (height <= 0) return;
+    const maximum = getMaximumEditorShare(height);
+    const measuredShare = editorPage.getBoundingClientRect().height / height;
+    const share = Math.max(MINIMUM_STACK_SHARE, Math.min(maximum, customEditorAiSplit ?? measuredShare));
+    if (customEditorAiSplit !== null) {
+        editorPages.style.setProperty('--ai-panel-height',
+            `calc((100% - var(--editor-ai-separator-size)) * ${1 - share})`);
+    }
+    editorAiSeparator.setAttribute('aria-valuemax', String(Math.round(maximum * 100)));
+    editorAiSeparator.setAttribute('aria-valuenow', String(Math.round(share * 100)));
+}
+
+function createEditorAiSeparator() {
     const separator = document.createElement('div');
-    separator.id = 'serial-ai-separator';
+    separator.id = 'editor-ai-separator';
     separator.hidden = true;
     separator.tabIndex = 0;
-    separator.title = 'Drag to resize Serial and AI';
+    separator.title = 'Drag to resize the editor and AI panel';
     separator.setAttribute('role', 'separator');
-    separator.setAttribute('aria-label', 'Resize Serial and AI panels');
+    separator.setAttribute('aria-label', 'Resize the editor and AI panel');
     separator.setAttribute('aria-orientation', 'horizontal');
-    separator.setAttribute('aria-controls', serialPage.id);
+    separator.setAttribute('aria-controls', editorPage.id);
     separator.setAttribute('aria-valuemin', String(MINIMUM_STACK_SHARE * 100));
-    separator.setAttribute('aria-valuemax', String((1 - MINIMUM_STACK_SHARE) * 100));
 
     let pointer = null;
     let grabOffset = 0;
@@ -130,31 +172,32 @@ function createSerialAiSeparator() {
     });
     separator.addEventListener('pointermove', event => {
         if (event.pointerId !== pointer || separator.hidden) return;
-        const availableHeight = auxiliaryPages.clientHeight - separator.offsetHeight;
+        const availableHeight = getEditorAiHeight();
         if (availableHeight <= 0) return;
-        const position = event.clientY - auxiliaryPages.getBoundingClientRect().top - grabOffset;
-        setSplit(position / availableHeight);
+        const position = event.clientY - editorPages.getBoundingClientRect().top - grabOffset;
+        setSplit(position / availableHeight, availableHeight);
     });
     separator.addEventListener('lostpointercapture', event => {
         if (event.pointerId === pointer) pointer = null;
     });
     separator.addEventListener('keydown', event => {
-        const share = getSerialAiSplit();
+        const height = getEditorAiHeight();
+        if (height <= 0) return;
+        const share = editorPage.getBoundingClientRect().height / height;
         const steps = {
             ArrowUp: share - 0.05,
             ArrowDown: share + 0.05,
             Home: MINIMUM_STACK_SHARE,
-            End: 1 - MINIMUM_STACK_SHARE,
+            End: getMaximumEditorShare(height),
         };
         if (!Object.hasOwn(steps, event.key)) return;
         event.preventDefault();
-        setSplit(steps[event.key]);
+        setSplit(steps[event.key], height);
     });
 
-    function setSplit(share) {
-        customSerialAiSplit = Math.max(MINIMUM_STACK_SHARE, Math.min(1 - MINIMUM_STACK_SHARE, share));
-        renderSerialAiSplit();
-        refitTerminal();
+    function setSplit(share, height) {
+        customEditorAiSplit = Math.max(MINIMUM_STACK_SHARE, Math.min(getMaximumEditorShare(height), share));
+        renderEditorAiSplit();
     }
 
     return separator;
@@ -197,7 +240,8 @@ function setActivePanel(panel) {
 
 async function toggleEditor() {
     if (isSerialVisible() || isAiVisible()) {
-        editorPage.classList.toggle('active');
+        if (restoreEditorPane()) editorPage.classList.add('active');
+        else editorPage.classList.toggle('active');
         saveSetting(SETTING_EDITOR_VISIBLE, isEditorVisible());
         updatePageLayout(UPDATE_TYPE_EDITOR);
     }
@@ -206,7 +250,7 @@ async function toggleEditor() {
 }
 
 async function toggleSerial() {
-    if (isEditorVisible() || isAiVisible()) {
+    if (isEditorPaneVisible()) {
         serialPage.classList.toggle('active');
         saveSetting(SETTING_TERMINAL_VISIBLE, isSerialVisible());
         updatePageLayout(UPDATE_TYPE_SERIAL);
@@ -223,6 +267,7 @@ btnModeSerial.addEventListener('click', toggleSerial);
 
 // Show the editor panel if hidden
 export function showEditor() {
+    restoreEditorPane();
     editorPage.classList.add('active');
     updatePageLayout(UPDATE_TYPE_EDITOR);
 }
@@ -260,73 +305,42 @@ function updateModeButtons() {
 function updatePageLayout(updateType) {
     const narrow = mainContent.offsetWidth < NARROW_LAYOUT_WIDTH;
 
-    // On a phone, Editor and the auxiliary column share a single viewport.
-    // Serial and AI can still appear together inside that column.
-    if (isAiVisible() && narrow) {
-        if (updateType === UPDATE_TYPE_EDITOR && isEditorVisible()) {
+    // On a phone, show one column at a time. Switching to Serial temporarily
+    // hides both panes in the editor column without changing their settings.
+    if (narrow && isSerialVisible()) {
+        if (updateType === UPDATE_TYPE_SERIAL) {
+            serialHiddenForNarrow = false;
+            if (isEditorPaneVisible()) {
+                if (editorPages) editorPaneBeforeSerial = {editor: isEditorVisible(), ai: isAiVisible()};
+                editorPage.classList.remove('active');
+                setAiVisible(false);
+            }
+        } else if (isEditorPaneVisible()) {
+            serialHiddenForNarrow = !!editorPages;
             serialPage.classList.remove('active');
-            setAiVisible(false, {remember: true});
-        } else {
-            editorPage.classList.remove('active');
+        }
+    } else if (!narrow) {
+        restoreEditorPane();
+        if (serialHiddenForNarrow) {
+            serialPage.classList.add('active');
+            serialHiddenForNarrow = false;
         }
     }
 
     mainContent.classList.toggle('ai-layout', isAiVisible());
-    if (auxiliaryPages) {
-        const stacked = isAiVisible() && isSerialVisible();
-        serialAiSeparator.hidden = !stacked;
-        auxiliaryPages.classList.toggle('has-serial-ai-split', stacked);
-        if (stacked) renderSerialAiSplit();
-        auxiliaryPages.style.width = null;
-        auxiliaryPages.style.flex = null;
+    if (editorPages) {
+        const stacked = isEditorVisible() && isAiVisible();
+        editorAiSeparator.hidden = !stacked;
+        editorPages.classList.toggle('has-editor-ai-split', stacked);
     }
-
-    if (isAiVisible()) {
-        editorPage.style.width = null;
-        editorPage.style.flex = null;
-        serialPage.style.width = null;
-        serialPage.style.flex = null;
-        const split = !narrow && isEditorVisible();
-        pageSeparator.classList.toggle('active', split);
-        if (split) sizeSplitPanels(auxiliaryPages);
-        updateModeButtons();
-        if (isSerialVisible()) refitTerminal();
-        return;
+    for (const panel of [editorPage, serialPage, editorPages].filter(Boolean)) {
+        panel.style.width = null;
+        panel.style.flex = null;
     }
-
-    // If both are visible, show the separator
-    if (isEditorVisible() && isSerialVisible()) {
-        pageSeparator.classList.add('active');
-    } else {
-        pageSeparator.classList.remove('active');
-        editorPage.style.width = null;
-        editorPage.style.flex = null;
-        serialPage.style.width = null;
-        serialPage.style.flex = null;
-        updateModeButtons();
-        if (isSerialVisible()) refitTerminal();
-        return;
-    }
-
-    // Mobile layout, so only show one or the other
-    if (narrow) {
-        // Prioritize based on the update type
-        if (updateType == UPDATE_TYPE_EDITOR && isEditorVisible()) {
-            serialPage.classList.remove('active');
-        } else if (updateType == UPDATE_TYPE_SERIAL && isSerialVisible()) {
-            editorPage.classList.remove('active');
-        }
-
-        // Make sure the separator is hidden for mobile
-        pageSeparator.classList.remove('active');
-        editorPage.style.width = null;
-        editorPage.style.flex = null;
-        serialPage.style.width = null;
-        serialPage.style.flex = null;
-    } else {
-        sizeSplitPanels(serialPage);
-    }
-
+    const split = !narrow && isEditorPaneVisible() && isSerialVisible();
+    pageSeparator.classList.toggle('active', split);
+    if (split) sizeSplitPanels();
+    if (editorAiSeparator) renderEditorAiSplit();
     updateModeButtons();
 
     if (isSerialVisible()) {
@@ -334,12 +348,13 @@ function updatePageLayout(updateType) {
     }
 }
 
-function sizeSplitPanels(rightPanel) {
+function sizeSplitPanels() {
     const availableWidth = mainContent.offsetWidth - pageSeparator.offsetWidth;
-    editorPage.style.width = (availableWidth * editorSplitRatio) + 'px';
-    editorPage.style.flex = 'none';
-    rightPanel.style.width = (availableWidth * (1 - editorSplitRatio)) + 'px';
-    rightPanel.style.flex = 'none';
+    const leftPanel = isAiVisible() ? editorPages : editorPage;
+    leftPanel.style.width = (availableWidth * editorSplitRatio) + 'px';
+    leftPanel.style.flex = 'none';
+    serialPage.style.width = (availableWidth * (1 - editorSplitRatio)) + 'px';
+    serialPage.style.flex = 'none';
 }
 
 export function refitTerminal() {
@@ -359,7 +374,7 @@ export function refitTerminal() {
                 const TERMINAL_ROW_HEIGHT = cell.height;
                 const TERMINAL_COL_WIDTH = cell.width;
 
-                // Measure the actual terminal viewport, including stacked AI and plotter layouts.
+                // Measure the actual terminal viewport, including the plotter layout.
                 const terminalHeight = terminalElement.clientHeight;
                 const terminalWidth = terminalElement.clientWidth;
                 let xterm_screen = document.querySelector('.xterm-screen');
@@ -390,7 +405,7 @@ export function refitTerminal() {
 function fixViewportHeight(e) {
     let vh = window.innerHeight * 0.01;
     document.documentElement.style.setProperty('--vh', `${vh}px`);
-    updatePageLayout(isAiVisible() ? UPDATE_TYPE_AI : UPDATE_TYPE_EDITOR);
+    updatePageLayout(UPDATE_TYPE_EDITOR);
 }
 
 // Resize the panes when the separator is moved
@@ -403,13 +418,13 @@ function resizePanels(e) {
     const minimumThreshold = 0.2;
     if (ratio < hidingThreshold) {
         editorPage.classList.remove('active');
+        if (isAiVisible()) setAiVisible(false, {remember: true});
         btnModeEditor.classList.remove('active');
         updatePageLayout();
         stopResize();
         return;
     } else if (ratio > 1 - hidingThreshold) {
         serialPage.classList.remove('active');
-        if (isAiVisible()) setAiVisible(false, {remember: true});
         btnModeSerial.classList.remove('active');
         updatePageLayout();
         stopResize();
@@ -418,12 +433,11 @@ function resizePanels(e) {
         return;
     }
     editorSplitRatio = (position - gap / 2) / (w - gap);
-    sizeSplitPanels(isAiVisible() ? auxiliaryPages : serialPage);
+    sizeSplitPanels();
     if (isSerialVisible()) refitTerminal();
 }
 
-// For the moment, we're going to just use this to keep track of the shown and hidden states
-// of the terminal and editor (possibly plotter)
+// Load Editor and Serial before the optional AI panel is mounted.
 function loadPanelSettings() {
     // Load all saved settings or defaults
     // Update the terminal first
@@ -439,7 +453,7 @@ function loadPanelSettings() {
         serialPage.classList.remove('active');
     }
 
-    // Make sure at lest one is visible
+    // Make sure at least one is visible.
     if (!isEditorVisible() && !isSerialVisible()) {
         editorPage.classList.add('active');
     }
