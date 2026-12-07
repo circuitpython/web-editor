@@ -74,9 +74,15 @@ function fields(input, allowed) {
 
 /** Request-scoped BYOK endpoints for the beta origin; no storage or CORS. */
 export function createHostedAiHandler({generate = generateProgram, listModels = listProviderModels, fetchImpl = fetch} = {}) {
-    // Manual redirects keep provider credentials at their original destination
-    // even when the Workers fetch_redirect_error compatibility flag is disabled.
-    const providerFetch = (url, options) => fetchImpl(url, {...options, redirect: "manual"});
+    // Older Workers reject the standard fetch cache option. Keep provider
+    // responses out of the cache using Workers' own controls.
+    const providerFetch = (url, {cache: _cache, ...options}) => fetchImpl(url, {
+        ...options,
+        headers: {...options.headers, "Cache-Control": "no-cache, no-store"},
+        cf: {cacheTtlByStatus: {"100-599": -1}},
+        // Older Workers can ignore redirect:"error". Manual never follows.
+        redirect: "manual",
+    });
     return async request => {
         try {
             const url = new URL(request.url);
