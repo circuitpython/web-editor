@@ -32,8 +32,8 @@ import './layout.js'; // load for side effects only
 import { setupPlotterChart } from "./common/plotter.js";
 import { mainContent, showEditor, showSerial, refitTerminal } from './layout.js';
 import { registerPWA } from "./common/pwa.js";
-import { createAskAi } from "./common/ai-integration.js";
-import { mountAskAiSettings } from "./common/ai-integration-settings.js";
+import { createAiIntegrationPanel } from "./common/ai-integration.js";
+import { mountAiIntegrationSettings } from "./common/ai-integration-settings.js";
 
 registerPWA();
 
@@ -57,7 +57,7 @@ let currentEditorPath = null;
 let nextEditorTabId = 1;
 let editorTabs = [];
 let activeEditorTabId = null;
-let askAiPanel = null;
+let aiIntegrationPanel = null;
 let undoAiEditButton = null;
 const tabsWithAiUndo = new WeakSet();
 
@@ -85,7 +85,7 @@ const connectionType = new ButtonValueDialog("connection-type");
 const closeTabDialog = new UnsavedDialog("unsaved");
 const localAi = import.meta.env.DEV && import.meta.env.MODE === "ai"
     && ["localhost", "127.0.0.1"].includes(window.location.hostname);
-const settings = new Settings(localAi ? mountAskAiSettings : null);
+const settings = new Settings(localAi ? mountAiIntegrationSettings : null);
 
 const DEFAULT_EDITOR_FONT_SIZE = 16;
 const MIN_EDITOR_FONT_SIZE = 8;
@@ -652,7 +652,7 @@ async function showEditorSettings() {
     if (await settings.showDialog()) {
         applySettings();
     }
-    askAiPanel?.refreshSettings();
+    aiIntegrationPanel?.refreshSettings();
 }
 
 btnSettings.addEventListener('click', showEditorSettings);
@@ -1582,7 +1582,7 @@ document.addEventListener('DOMContentLoaded', async (event) => {
     updateUIConnected(false);
     if (localAi) {
         mountAiUndoButton();
-        askAiPanel = createAskAi({captureSource: captureAiSource, applyResult: applyAiResult,
+        aiIntegrationPanel = createAiIntegrationPanel({captureSource: captureAiSource, applyResult: applyAiResult,
             openSettings: showEditorSettings});
     }
     getConnectButtons().forEach((element) => {

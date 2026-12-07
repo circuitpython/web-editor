@@ -1,11 +1,11 @@
-# Ask AI prototype
+# AI feature prototype
 
 Run `npm run dev:ai` from the web editor checkout and open
 [http://localhost:5174/](http://localhost:5174/). The development server
 listens on this computer's loopback interface.
 
 Save an API key under **Settings → AI provider keys**. Open a Python file or
-start a blank document, then open **Ask AI** with the **AI** footer button.
+start a blank document, then select **AI** in the footer to open the panel.
 Describe the edit. Select the current model to open its menu of Claude and GPT
 versions grouped by family. Select the current effort to change it when the
 model supports multiple levels. The picker starts at **Low**
@@ -22,7 +22,7 @@ after generation. Once you make another edit, use the editor's normal Undo
 shortcut. Review the code and use **Save + Run** to write it to the board.
 Generation works while disconnected.
 
-Ask AI can also use the editor's commands. **Format this code** runs the same
+The AI panel can also use the editor's commands. **Format this code** runs the same
 Python formatter as the toolbar and adds one undo step for any change.
 **Save the file as xyz.py** opens the standard Save As dialog with `xyz.py`
 filled in. Choose the destination and confirm **Save** in the dialog. The
@@ -43,5 +43,5 @@ board's HTTP origin and open
 [the board connection page](http://localhost:5174/code/#backend=web&host=localhost:5174).
 Chrome may prompt for the board's Web Workflow password.
 
-Run `node --test tools/ask-ai/test/*.test.js` to check the endpoint and provider
+Run `node --test tools/ai-integration/test/*.test.js` to check the endpoint and provider
 adapters with synthetic credentials and mocked model responses.

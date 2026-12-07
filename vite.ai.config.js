@@ -1,6 +1,6 @@
-// Loopback-only development server for the Ask AI prototype.
+// Loopback-only development server for the AI feature prototype.
 import { defineConfig } from "vite";
-import { createAskAiMiddleware } from "./tools/ask-ai/dev-endpoint.js";
+import { createAiIntegrationMiddleware } from "./tools/ai-integration/dev-endpoint.js";
 
 const target = new URL(process.env.CIRCUITPY_BOARD_URL || "http://circuitpython.local");
 if (target.protocol !== "http:" || target.username || target.password || target.pathname !== "/") {
@@ -38,18 +38,18 @@ const editorRoute = {
     },
 };
 
-const askAi = {
-    name: "local-ask-ai",
+const aiIntegration = {
+    name: "local-ai-integration",
     configureServer(server) {
         if (server.config.server.host !== "127.0.0.1") {
-            throw new Error("The Ask AI development server must bind to 127.0.0.1.");
+            throw new Error("The AI development server must bind to 127.0.0.1.");
         }
-        server.middlewares.use(createAskAiMiddleware());
+        server.middlewares.use(createAiIntegrationMiddleware());
     },
 };
 
 export default defineConfig({
-    plugins: [editorRoute, askAi],
+    plugins: [editorRoute, aiIntegration],
     server: {
         host: "127.0.0.1",
         port: 5174,

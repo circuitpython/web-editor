@@ -104,7 +104,7 @@ export function createKeyStore({filePath = defaultKeyStorePath()} = {}) {
 
     async function write(keys) {
         await prepareDirectory(true);
-        const temporary = join(directory, `.ask-ai-keys.${randomBytes(12).toString("hex")}.tmp`);
+        const temporary = join(directory, `.ai-integration-keys.${randomBytes(12).toString("hex")}.tmp`);
         let handle;
         try {
             handle = await open(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW || 0), 0o600);

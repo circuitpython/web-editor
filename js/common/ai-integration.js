@@ -10,7 +10,7 @@ const EFFORT_LABELS = {
     none: "None", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max",
 };
 
-export function createAskAi({captureSource, applyResult, openSettings}) {
+export function createAiIntegrationPanel({captureSource, applyResult, openSettings}) {
     const style = document.createElement("style");
     style.textContent = `
         .ai-integration-panel {
@@ -59,7 +59,7 @@ export function createAskAi({captureSource, applyResult, openSettings}) {
     panel.id = "ai-page";
     panel.className = "ai-integration-panel";
     panel.hidden = true;
-    panel.setAttribute("aria-label", "Ask AI");
+    panel.setAttribute("aria-label", "AI panel");
     // Only this fixed template uses HTML. All generated code and messages are text.
     panel.innerHTML = `
         <div class="ai-integration-content">
@@ -237,7 +237,7 @@ export function createAskAi({captureSource, applyResult, openSettings}) {
         modelCheck = request;
         render();
         try {
-            const response = await fetch("/ask-ai/models", {
+            const response = await fetch("/ai-integration/models", {
                 method: "POST", headers: {"Content-Type": "application/json"}, body: "{}",
                 signal: request.signal, credentials: "omit", cache: "no-store", redirect: "error",
             });
@@ -293,7 +293,7 @@ export function createAskAi({captureSource, applyResult, openSettings}) {
         status(`Working with ${model.label}…`);
         render();
         try {
-            const response = await fetch("/ask-ai", {
+            const response = await fetch("/ai-integration", {
                 method: "POST", headers: {"Content-Type": "application/json"},
                 body: JSON.stringify({provider: model.provider, model: model.id, effort, prompt, source: captured.source}),
                 signal: requestController.signal, credentials: "omit", cache: "no-store", redirect: "error",

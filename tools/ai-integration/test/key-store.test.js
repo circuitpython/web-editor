@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { createKeyStore, KeyStoreError } from "../key-store.js";
 
 async function fixture(t) {
-    const temporary = await mkdtemp(join(tmpdir(), "ask-ai-store-"));
+    const temporary = await mkdtemp(join(tmpdir(), "ai-integration-store-"));
     t.after(() => rm(temporary, {recursive: true, force: true}));
     const filePath = join(temporary, "private", "keys.json");
     return {temporary, filePath, store: createKeyStore({filePath})};

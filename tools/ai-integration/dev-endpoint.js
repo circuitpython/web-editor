@@ -48,18 +48,18 @@ function fields(input, allowed) {
 
 // Loopback-only endpoints keep persisted keys on this computer; the browser
 // receives only presence flags and generated source, never a saved key.
-export function createAskAiMiddleware({generate = generateProgram, listModels = listProviderModels, keyStore = createKeyStore()} = {}) {
+export function createAiIntegrationMiddleware({generate = generateProgram, listModels = listProviderModels, keyStore = createKeyStore()} = {}) {
     return async (request, response, next) => {
         const path = request.url?.split("?", 1)[0];
-        if (path !== "/ask-ai" && path !== "/ask-ai/keys" && path !== "/ask-ai/models") return next();
+        if (path !== "/ai-integration" && path !== "/ai-integration/keys" && path !== "/ai-integration/models") return next();
         const { remoteAddress, localPort } = request.socket;
         const host = request.headers.host;
         const localHost = host === `localhost:${localPort}` || host === `127.0.0.1:${localPort}`;
         if (remoteAddress !== "127.0.0.1" || !localHost || request.headers.origin !== `http://${host}`) {
-            return send(response, 403, { error: "Open Ask AI from the local editor." });
+            return send(response, 403, { error: "Open the AI panel from the local editor." });
         }
         if (request.url !== path) return send(response, 400, { error: "Invalid request URL." });
-        const methods = path === "/ask-ai/keys" ? ["POST", "PUT", "DELETE"] : ["POST"];
+        const methods = path === "/ai-integration/keys" ? ["POST", "PUT", "DELETE"] : ["POST"];
         if (!methods.includes(request.method)) {
             response.setHeader("Allow", methods.join(", "));
             return send(response, 405, { error: "Use an allowed request method." });
@@ -73,7 +73,7 @@ export function createAskAiMiddleware({generate = generateProgram, listModels = 
         });
         try {
             const input = await readInput(request);
-            if (path === "/ask-ai/keys") {
+            if (path === "/ai-integration/keys") {
                 if (request.method === "POST") {
                     fields(input, []);
                     return send(response, 200, await keyStore.status());
@@ -84,7 +84,7 @@ export function createAskAiMiddleware({generate = generateProgram, listModels = 
                     : await keyStore.remove(input.provider);
                 return send(response, 200, status);
             }
-            if (path === "/ask-ai/models") {
+            if (path === "/ai-integration/models") {
                 fields(input, []);
                 const entries = await Promise.all(Object.keys(PROVIDER_MODELS).map(async provider => {
                     const apiKey = await keyStore.get(provider);

@@ -1,6 +1,6 @@
 // Mount only in the local AI development mode. The key endpoint never returns
 // a stored credential; this section receives presence flags only.
-export function mountAskAiSettings(container) {
+export function mountAiIntegrationSettings(container) {
     const section = document.createElement("section");
     section.className = "ai-integration-settings";
     section.style.gridColumn = "1 / -1";
@@ -108,7 +108,7 @@ export function mountAskAiSettings(container) {
         render();
         status.textContent = method === "POST" ? "Checking saved keys…" : "Updating key…";
         try {
-            const response = await fetch("/ask-ai/keys", {
+            const response = await fetch("/ai-integration/keys", {
                 method, headers: {"Content-Type": "application/json"},
                 body: JSON.stringify(body), signal: pending.signal,
                 credentials: "omit", cache: "no-store", redirect: "error",
