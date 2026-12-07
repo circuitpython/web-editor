@@ -244,11 +244,7 @@ function languageExtensionsForPath(path) {
 const languageCompartment = new Compartment();
 
 // Track which path the editor's language plugin is currently configured
-// for, so we can decide whether a reconfigure is actually needed. We
-// can't compare against `workflow.currentFilename` because
-// `workflow.saveFileAs()` mutates that BEFORE the post-save
-// `setFilename` callback runs, so by the time we'd see it the
-// "old" path is already gone.
+// for, so we can decide whether a reconfigure is actually needed.
 let editorLanguagePath = null;
 
 function extensionKey(path) {
@@ -530,16 +526,14 @@ if (editorTabSelect) {
 function handleMobileToggle(event) {
     event.preventDefault();
 
-    var menuContainer = document.getElementById('mobile-menu-contents');
+    const menuButton = document.getElementById('mobile-menu-button');
+    const menuContainer = document.getElementById('mobile-menu-contents');
+    const expanded = !menuContainer.classList.toggle('hidden');
+    menuButton.setAttribute('aria-expanded', String(expanded));
 
-    menuContainer.classList.toggle('hidden');
-
-    var menuIcon = document.querySelector('#mobile-menu-button > i');
-    if (menuContainer.classList.contains('hidden')) {
-        menuIcon.classList.replace('fa-times', 'fa-bars');
-    } else {
-        menuIcon.classList.replace('fa-bars', 'fa-times');
-    }
+    const menuIcon = menuButton.querySelector('i');
+    menuIcon.classList.toggle('fa-bars', !expanded);
+    menuIcon.classList.toggle('fa-times', expanded);
 }
 
 // New Link/Button (Mobile and Desktop Layout)
