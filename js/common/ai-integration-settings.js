@@ -2,47 +2,47 @@
 // a stored credential; this section receives presence flags only.
 export function mountAskAiSettings(container) {
     const section = document.createElement("section");
-    section.className = "ask-ai-settings";
+    section.className = "ai-integration-settings";
     section.style.gridColumn = "1 / -1";
     section.style.minWidth = "0";
-    section.setAttribute("aria-labelledby", "ask-ai-settings-title");
+    section.setAttribute("aria-labelledby", "ai-integration-settings-title");
     // All interpolated values below are fixed provider names, never credentials.
     section.innerHTML = `
         <style>
-            .ask-ai-settings { border-top: 1px solid #888; padding-top: .8rem; margin-top: .25rem; }
-            .ask-ai-settings h3 { margin: 0 0 .5rem; font-size: 1.1rem; }
-            .ask-ai-settings p { margin: .45rem 0; line-height: 1.4; }
-            .ask-ai-settings fieldset { border: 0; padding: 0; margin: 1rem 0; min-width: 0; }
-            .ask-ai-settings .ask-ai-key-header { display: flex; flex-wrap: wrap; align-items: baseline;
+            .ai-integration-settings { border-top: 1px solid #888; padding-top: .8rem; margin-top: .25rem; }
+            .ai-integration-settings h3 { margin: 0 0 .5rem; font-size: 1.1rem; }
+            .ai-integration-settings p { margin: .45rem 0; line-height: 1.4; }
+            .ai-integration-settings fieldset { border: 0; padding: 0; margin: 1rem 0; min-width: 0; }
+            .ai-integration-settings .ai-integration-key-header { display: flex; flex-wrap: wrap; align-items: baseline;
                 justify-content: space-between; gap: .25rem .5rem; margin-bottom: .3rem; }
-            .ask-ai-settings .ask-ai-key-label { font-weight: 600; }
-            .ask-ai-settings input { box-sizing: border-box; min-width: 0; padding: .45rem; font: inherit; }
-            .ask-ai-settings .ask-ai-key-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .5rem; }
-            .ask-ai-settings button { padding: .4rem .65rem; cursor: pointer; }
-            .ask-ai-settings button:disabled { cursor: default; opacity: .55; }
-            .ask-ai-settings .ask-ai-key-presence { font-size: .85rem; }
-            .ask-ai-settings .ask-ai-key-status { font-size: .9rem; min-height: 1.3em; }
-            .ask-ai-settings .ask-ai-key-info { display: none; }
+            .ai-integration-settings .ai-integration-key-label { font-weight: 600; }
+            .ai-integration-settings input { box-sizing: border-box; min-width: 0; padding: .45rem; font: inherit; }
+            .ai-integration-settings .ai-integration-key-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .5rem; }
+            .ai-integration-settings button { padding: .4rem .65rem; cursor: pointer; }
+            .ai-integration-settings button:disabled { cursor: default; opacity: .55; }
+            .ai-integration-settings .ai-integration-key-presence { font-size: .85rem; }
+            .ai-integration-settings .ai-integration-key-status { font-size: .9rem; min-height: 1.3em; }
+            .ai-integration-settings .ai-integration-key-info { display: none; }
             @media (max-width: 767px) {
-                .ask-ai-settings .ask-ai-settings-header {
+                .ai-integration-settings .ai-integration-settings-header {
                     display: flex; flex-wrap: wrap; align-items: center; column-gap: .25rem;
                 }
-                .ask-ai-settings .ask-ai-settings-header h3 { margin: 0; }
-                .ask-ai-settings .ask-ai-key-info {
+                .ai-integration-settings .ai-integration-settings-header h3 { margin: 0; }
+                .ai-integration-settings .ai-integration-key-info {
                     display: inline-grid; place-items: center; width: 44px; height: 44px;
                     padding: 0; border: 0; background: none; color: inherit; font-size: 1rem;
                 }
-                .ask-ai-settings .ask-ai-key-note { flex-basis: 100%; }
-                .ask-ai-settings .ask-ai-key-info[aria-expanded="false"] + .ask-ai-key-note { display: none; }
+                .ai-integration-settings .ai-integration-key-note { flex-basis: 100%; }
+                .ai-integration-settings .ai-integration-key-info[aria-expanded="false"] + .ai-integration-key-note { display: none; }
             }
         </style>
-        <div class="ask-ai-settings-header">
-            <h3 id="ask-ai-settings-title">AI provider keys</h3>
-            <button type="button" class="ask-ai-key-info" aria-label="About API key storage"
-                aria-expanded="false" aria-controls="ask-ai-key-note">
+        <div class="ai-integration-settings-header">
+            <h3 id="ai-integration-settings-title">AI provider keys</h3>
+            <button type="button" class="ai-integration-key-info" aria-label="About API key storage"
+                aria-expanded="false" aria-controls="ai-integration-key-note">
                 <i class="fa-solid fa-circle-info" aria-hidden="true"></i>
             </button>
-            <p class="ask-ai-key-note" id="ask-ai-key-note">
+            <p class="ai-integration-key-note" id="ai-integration-key-note">
                 Keys are stored only in a private file on this device and sent to their provider over HTTPS.
                 Saving a new key replaces the previous one immediately.
             </p>
@@ -52,20 +52,20 @@ export function mountAskAiSettings(container) {
             ["anthropic", "Claude"],
         ].map(([provider, name]) => `
             <fieldset data-provider="${provider}">
-                <div class="ask-ai-key-header">
-                    <label class="ask-ai-key-label" for="ask-ai-settings-${provider}">${name} API key</label>
-                    <span class="ask-ai-key-presence" id="ask-ai-settings-${provider}-presence" data-presence="${provider}">Checking…</span>
+                <div class="ai-integration-key-header">
+                    <label class="ai-integration-key-label" for="ai-integration-settings-${provider}">${name} API key</label>
+                    <span class="ai-integration-key-presence" id="ai-integration-settings-${provider}-presence" data-presence="${provider}">Checking…</span>
                 </div>
-                <input id="ask-ai-settings-${provider}" data-key="${provider}" type="password"
+                <input id="ai-integration-settings-${provider}" data-key="${provider}" type="password"
                     autocomplete="off" autocapitalize="none" spellcheck="false"
-                    aria-describedby="ask-ai-settings-${provider}-presence">
-                <div class="ask-ai-key-actions">
+                    aria-describedby="ai-integration-settings-${provider}-presence">
+                <div class="ai-integration-key-actions">
                     <button class="purple-button" type="button" data-save="${provider}" aria-label="Save ${name} API key">Save key</button>
                     <button class="purple-button" type="button" data-remove="${provider}" aria-label="Remove ${name} API key">Remove</button>
                 </div>
             </fieldset>
         `).join("")}
-        <p class="ask-ai-key-status" data-status role="status" aria-live="polite"></p>
+        <p class="ai-integration-key-status" data-status role="status" aria-live="polite"></p>
     `;
     container.appendChild(section);
 
@@ -139,7 +139,7 @@ export function mountAskAiSettings(container) {
         listeners.push([element, event, callback]);
     }
 
-    const keyInfoButton = section.querySelector(".ask-ai-key-info");
+    const keyInfoButton = section.querySelector(".ai-integration-key-info");
     listen(keyInfoButton, "click", () => {
         keyInfoButton.setAttribute("aria-expanded", String(keyInfoButton.getAttribute("aria-expanded") !== "true"));
     });

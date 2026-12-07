@@ -13,68 +13,68 @@ const EFFORT_LABELS = {
 export function createAskAi({captureSource, applyResult, openSettings}) {
     const style = document.createElement("style");
     style.textContent = `
-        .ask-ai-panel {
-            --ask-ai-link-accent: #c7a4f3;
+        .ai-integration-panel {
+            --ai-integration-link-accent: #c7a4f3;
             color: var(--editor-text-color, #ddd); background: var(--background-color, #333);
         }
-        .theme-light .ask-ai-panel { --ask-ai-link-accent: #64338f; }
-        .ask-ai-panel .ask-ai-content { flex: 1; min-height: 0; overflow: auto; padding: .65rem; }
-        .ask-ai-panel .ask-ai-controls {
+        .theme-light .ai-integration-panel { --ai-integration-link-accent: #64338f; }
+        .ai-integration-panel .ai-integration-content { flex: 1; min-height: 0; overflow: auto; padding: .65rem; }
+        .ai-integration-panel .ai-integration-controls {
             display: flex; align-items: center; gap: .25rem; margin-top: .4rem;
         }
-        .ask-ai-panel .ask-ai-choice {
+        .ai-integration-panel .ai-integration-choice {
             appearance: none; field-sizing: content; min-height: 2.75rem; min-width: 0; max-width: 100%;
             padding: .3rem .15rem; color: inherit; background: transparent; border: 0; border-radius: .2rem;
             font: inherit; font-size: 1rem; text-overflow: ellipsis;
         }
-        .ask-ai-panel .ask-ai-choice:enabled { cursor: pointer; }
-        .ask-ai-panel .ask-ai-choice:enabled:hover, .ask-ai-panel .ask-ai-choice:focus-visible {
+        .ai-integration-panel .ai-integration-choice:enabled { cursor: pointer; }
+        .ai-integration-panel .ai-integration-choice:enabled:hover, .ai-integration-panel .ai-integration-choice:focus-visible {
             text-decoration: underline; text-underline-offset: .2em;
         }
-        .ask-ai-panel .ask-ai-choice:focus-visible { outline: none; text-decoration-thickness: 2px; }
-        .ask-ai-panel .ask-ai-choice option, .ask-ai-panel .ask-ai-choice optgroup {
+        .ai-integration-panel .ai-integration-choice:focus-visible { outline: none; text-decoration-thickness: 2px; }
+        .ai-integration-panel .ai-integration-choice option, .ai-integration-panel .ai-integration-choice optgroup {
             color: var(--editor-text-color, #ddd); background: var(--background-color, #333);
         }
-        .ask-ai-panel .ask-ai-choice[data-field="model"] { flex-shrink: 2; max-width: min(100%, 18rem); }
-        .ask-ai-panel .ask-ai-choice[data-field="effort"]:enabled { color: var(--ask-ai-link-accent); }
-        .ask-ai-panel textarea { box-sizing: border-box; width: 100%; display: block;
+        .ai-integration-panel .ai-integration-choice[data-field="model"] { flex-shrink: 2; max-width: min(100%, 18rem); }
+        .ai-integration-panel .ai-integration-choice[data-field="effort"]:enabled { color: var(--ai-integration-link-accent); }
+        .ai-integration-panel textarea { box-sizing: border-box; width: 100%; display: block;
             padding: .35rem .5rem; color: inherit; background: var(--background-color, #333);
             border: 1px solid #888; border-radius: .2rem; font: inherit;
             font-size: 1rem; line-height: 1.3; resize: vertical; min-height: 3.5rem; max-height: 14rem; }
-        .ask-ai-panel .ask-ai-controls button { margin: 0 0 0 auto; min-height: 2.75rem; padding: .35rem .6rem; font-size: 1rem; }
-        .ask-ai-panel .ask-ai-controls .ask-ai-icon-button { width: 2.75rem; flex: 0 0 2.75rem; padding: 0; }
-        .ask-ai-panel .ask-ai-controls i { padding: 0; }
-        .ask-ai-panel .ask-ai-controls [hidden] { display: none; }
-        .ask-ai-panel button:disabled { opacity: .55; cursor: default; }
-        .ask-ai-panel p { margin: 0; font-size: .875rem; line-height: 1.3; }
-        .ask-ai-panel p:not(:empty) { margin-top: .4rem; }
+        .ai-integration-panel .ai-integration-controls button { margin: 0 0 0 auto; min-height: 2.75rem; padding: .35rem .6rem; font-size: 1rem; }
+        .ai-integration-panel .ai-integration-controls .ai-integration-icon-button { width: 2.75rem; flex: 0 0 2.75rem; padding: 0; }
+        .ai-integration-panel .ai-integration-controls i { padding: 0; }
+        .ai-integration-panel .ai-integration-controls [hidden] { display: none; }
+        .ai-integration-panel button:disabled { opacity: .55; cursor: default; }
+        .ai-integration-panel p { margin: 0; font-size: .875rem; line-height: 1.3; }
+        .ai-integration-panel p:not(:empty) { margin-top: .4rem; }
         @media (max-width: 767px) {
-            .ask-ai-panel .ask-ai-content { padding: .5rem; }
-            .ask-ai-panel textarea { height: 3.5rem; }
+            .ai-integration-panel .ai-integration-content { padding: .5rem; }
+            .ai-integration-panel textarea { height: 3.5rem; }
         }
     `;
     document.head.append(style);
 
     const panel = document.createElement("section");
     panel.id = "ai-page";
-    panel.className = "ask-ai-panel";
+    panel.className = "ai-integration-panel";
     panel.hidden = true;
     panel.setAttribute("aria-label", "Ask AI");
     // Only this fixed template uses HTML. All generated code and messages are text.
     panel.innerHTML = `
-        <div class="ask-ai-content">
+        <div class="ai-integration-content">
             <textarea data-field="prompt" rows="3" aria-label="Describe a code change"
                 placeholder="Describe a code change…"></textarea>
-            <div class="ask-ai-controls">
-                <select class="ask-ai-choice" id="ask-ai-model" data-field="model" aria-label="Model" hidden></select>
-                <select class="ask-ai-choice" id="ask-ai-effort" data-field="effort" aria-label="Effort" hidden></select>
+            <div class="ai-integration-controls">
+                <select class="ai-integration-choice" id="ai-integration-model" data-field="model" aria-label="Model" hidden></select>
+                <select class="ai-integration-choice" id="ai-integration-effort" data-field="effort" aria-label="Effort" hidden></select>
                 <button class="purple-button" data-action="primary" type="button">
                     <i class="fa-solid" data-field="action-icon" aria-hidden="true" hidden></i>
                     <span data-field="action-label">Apply</span>
                 </button>
             </div>
             <p data-field="model-status" role="status"></p>
-            <p class="ask-ai-status" data-field="status" role="status"></p>
+            <p class="ai-integration-status" data-field="status" role="status"></p>
         </div>
     `;
     const field = name => panel.querySelector(`[data-field="${name}"]`);
@@ -152,7 +152,7 @@ export function createAskAi({captureSource, applyResult, openSettings}) {
     }
 
     function renderAction(label, icon) {
-        primaryAction.classList.toggle("ask-ai-icon-button", !!icon);
+        primaryAction.classList.toggle("ai-integration-icon-button", !!icon);
         primaryAction.setAttribute("aria-label", label);
         primaryAction.title = label === "Apply" ? "Apply (Enter, or Shift+Enter for a new line)" : label;
         actionLabel.textContent = label;
