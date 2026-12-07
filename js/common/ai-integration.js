@@ -10,7 +10,7 @@ const EFFORT_LABELS = {
     none: "None", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max",
 };
 
-export function createAiIntegrationPanel({captureSource, applyResult, openSettings}) {
+export function createAiIntegrationPanel({captureSource, applyResult, openSettings, client}) {
     const style = document.createElement("style");
     style.textContent = `
         .ai-integration-panel {
@@ -237,11 +237,7 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
         modelCheck = request;
         render();
         try {
-            const response = await fetch("/ai-integration/models", {
-                method: "POST", headers: {"Content-Type": "application/json"}, body: "{}",
-                signal: request.signal, credentials: "omit", cache: "no-store", redirect: "error",
-            });
-            const result = response.ok ? await response.json() : null;
+            const result = await client.models(request.signal);
             if (modelCheck !== request) return;
             const valid = result && Object.keys(PROVIDERS).every(provider => {
                 const entry = result[provider];
@@ -293,16 +289,9 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
         status(`Working with ${model.label}…`);
         render();
         try {
-            const response = await fetch("/ai-integration", {
-                method: "POST", headers: {"Content-Type": "application/json"},
-                body: JSON.stringify({provider: model.provider, model: model.id, effort, prompt, source: captured.source}),
-                signal: requestController.signal, credentials: "omit", cache: "no-store", redirect: "error",
-            });
-            const result = await response.json().catch(() => null);
+            const result = await client.generate({provider: model.provider, model: model.id, effort, prompt,
+                source: captured.source}, requestController.signal);
             if (ticket !== generation || requestController.signal.aborted) return;
-            if (!response.ok || result?.error) {
-                throw new Error(typeof result?.error === "string" ? result.error : "The AI request failed. Check your provider and key, then try again.");
-            }
             const {source, format = false, saveAs = null} = result ?? {};
             if ((source !== null && typeof source !== "string") || typeof format !== "boolean"
                     || (saveAs !== null && !isAiSaveFilename(saveAs))) {
@@ -315,7 +304,7 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
             if (ticket === generation && !requestController.signal.aborted) status(message);
         } catch (error) {
             if (ticket === generation && !requestController.signal.aborted) {
-                status(String(error.message || "Could not reach the local AI endpoint."));
+                status(String(error.message || "Could not reach the AI endpoint."));
             }
         } finally {
             if (ticket === generation) {

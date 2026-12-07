@@ -198,7 +198,9 @@ class FileDialog extends GenericModal {
             this._currentPath = path;
         }
         const currentPathLabel = this._getElement('currentPathLabel');
-        currentPathLabel.innerHTML = `<i class="${FA_STYLE_REGULAR} fa-folder-open"></i> ` + this._currentPath;
+        const folderIcon = document.createElement("i");
+        folderIcon.className = `${FA_STYLE_REGULAR} fa-folder-open`;
+        currentPathLabel.replaceChildren(folderIcon, ` ${this._currentPath}`);
 
         if (this._currentPath != "/") {
             this._addFile({path: "..", isDir: true}, "fa-folder-open");

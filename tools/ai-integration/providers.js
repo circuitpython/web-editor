@@ -1,4 +1,4 @@
-// Native Node fetch only; credentials are scoped to one call and one fixed provider.
+// Standard Fetch/Web APIs; credentials are scoped to one call and one fixed provider.
 // API shapes: https://developers.openai.com/api/docs/guides/structured-outputs
 // https://platform.claude.com/docs/en/build-with-claude/structured-outputs
 // Discovery: https://developers.openai.com/api/reference/resources/models/methods/list
@@ -32,6 +32,7 @@ const HIGH_EFFORT_TIMEOUT_MS = 120_000;
 const MODEL_TIMEOUT_MS = 8_000;
 const MODEL_PAGE_SIZE = 100;
 const MODEL_PAGE_LIMIT = 5;
+const encoder = new TextEncoder();
 const CLAUDE_MODEL_ID = /^claude-[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const INSTRUCTIONS = [
   "You edit a CircuitPython Python program and describe explicitly requested editor actions.",
@@ -103,7 +104,7 @@ export function resolveEffort(provider, model, effort) {
   return effort;
 }
 
-function validateInput(value) {
+export function validateProgramInput(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) fail("invalid_provider", "Choose OpenAI or Anthropic.", 400);
   const model = resolveModel(value.provider, value.model);
   const effort = resolveEffort(value.provider, model, value.effort);
@@ -112,8 +113,8 @@ function validateInput(value) {
   if (typeof prompt !== "string" || !prompt.trim() || typeof source !== "string") {
     fail("invalid_input", "Provide a non-empty request and Python source text (which may be empty).", 400);
   }
-  if (Buffer.byteLength(prompt, "utf8") > PROMPT_LIMIT) fail("prompt_too_large", "The request exceeds 8 KiB.", 413);
-  if (Buffer.byteLength(source, "utf8") > PROGRAM_LIMIT) fail("source_too_large", "The program exceeds 64 KiB.", 413);
+  if (encoder.encode(prompt).byteLength > PROMPT_LIMIT) fail("prompt_too_large", "The request exceeds 8 KiB.", 413);
+  if (encoder.encode(source).byteLength > PROGRAM_LIMIT) fail("source_too_large", "The program exceeds 64 KiB.", 413);
   return {model, effort};
 }
 
@@ -189,7 +190,10 @@ async function readResponse(response) {
     reader.releaseLock();
   }
   try {
-    const result = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+    const result = JSON.parse(new TextDecoder().decode(bytes));
     if (!result || typeof result !== "object" || Array.isArray(result)) invalidResponse();
     return result;
   } catch {
@@ -235,7 +239,7 @@ function parseProgram(text) {
   if (!legacy && (keys.length !== 3 || !["source", "format", "saveAs"].every(key => Object.hasOwn(value, key))
       || (value.source !== null && typeof value.source !== "string") || typeof value.format !== "boolean"
       || (value.saveAs !== null && !isAiSaveFilename(value.saveAs)))) invalidResponse();
-  if (typeof value.source === "string" && Buffer.byteLength(value.source, "utf8") > PROGRAM_LIMIT) {
+  if (typeof value.source === "string" && encoder.encode(value.source).byteLength > PROGRAM_LIMIT) {
     fail("generated_source_too_large", "The generated program exceeds 64 KiB. Try requesting a smaller change.", 502);
   }
   return legacy ? {source: value.source} : {source: value.source, format: value.format, saveAs: value.saveAs};
@@ -342,7 +346,7 @@ export async function listProviderModels({provider, apiKey}, {fetchImpl = fetch,
 }
 
 export async function generateProgram(input, { fetchImpl = fetch, signal } = {}) {
-  const {model, effort} = validateInput(input);
+  const {model, effort} = validateProgramInput(input);
   const higherEffort = ["medium", "high", "xhigh", "max"].includes(effort);
   const request = requestFor({...input, model, effort,
     outputTokens: higherEffort ? HIGH_EFFORT_OUTPUT_TOKENS : OUTPUT_TOKENS});

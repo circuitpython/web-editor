@@ -319,7 +319,7 @@ class USBWorkflow extends Workflow {
             if (isMicrosoftWindows() || isChromeOs()) {
                 lblWorkingfolder.innerHTML = "OK";
             } else {
-                lblWorkingfolder.innerHTML = `Use ${folderName}`;
+                lblWorkingfolder.textContent = `Use ${folderName}`;
             }
             btnUseHostFolder.classList.remove("hidden");
             btnSelectHostFolder.innerHTML = "Select Different Folder";

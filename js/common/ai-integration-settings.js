@@ -1,11 +1,13 @@
-// Mount only in the local AI development mode. The key endpoint never returns
-// a stored credential; this section receives presence flags only.
-export function mountAiIntegrationSettings(container) {
+// The settings controls receive presence flags for previously saved keys.
+export function mountAiIntegrationSettings(container, client, hosted) {
     const section = document.createElement("section");
     section.className = "ai-integration-settings";
     section.style.gridColumn = "1 / -1";
     section.style.minWidth = "0";
     section.setAttribute("aria-labelledby", "ai-integration-settings-title");
+    const keyStorageNote = hosted
+        ? "Keys stay in this browser. For AI requests, the beta server forwards your key to its provider over HTTPS without saving it."
+        : "Keys are stored only in a private file on this device and sent to their provider over HTTPS.";
     // All interpolated values below are fixed provider names, never credentials.
     section.innerHTML = `
         <style>
@@ -43,7 +45,7 @@ export function mountAiIntegrationSettings(container) {
                 <i class="fa-solid fa-circle-info" aria-hidden="true"></i>
             </button>
             <p class="ai-integration-key-note" id="ai-integration-key-note">
-                Keys are stored only in a private file on this device and sent to their provider over HTTPS.
+                ${keyStorageNote}
                 Saving a new key replaces the previous one immediately.
             </p>
         </div>
@@ -108,18 +110,10 @@ export function mountAiIntegrationSettings(container) {
         render();
         status.textContent = method === "POST" ? "Checking saved keys…" : "Updating key…";
         try {
-            const response = await fetch("/ai-integration/keys", {
-                method, headers: {"Content-Type": "application/json"},
-                body: JSON.stringify(body), signal: pending.signal,
-                credentials: "omit", cache: "no-store", redirect: "error",
-            });
-            const result = await response.json().catch(() => null);
+            const result = await client.keys(method, body, pending.signal);
             if (closed || pending.signal.aborted) return;
-            if (!response.ok || result?.error) {
-                throw new Error(typeof result?.error === "string" ? result.error : "Could not update local key settings.");
-            }
             if (typeof result?.openai !== "boolean" || typeof result?.anthropic !== "boolean") {
-                throw new Error("The local server did not return saved-key status.");
+                throw new Error("Could not read saved-key status.");
             }
             flags = {openai: result.openai, anthropic: result.anthropic};
             status.textContent = successMessage;

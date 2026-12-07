@@ -34,6 +34,7 @@ import { mainContent, showEditor, showSerial, refitTerminal } from './layout.js'
 import { registerPWA } from "./common/pwa.js";
 import { createAiIntegrationPanel } from "./common/ai-integration.js";
 import { mountAiIntegrationSettings } from "./common/ai-integration-settings.js";
+import { createAiIntegrationClient } from "./common/ai-integration-client.js";
 
 registerPWA();
 
@@ -85,7 +86,10 @@ const connectionType = new ButtonValueDialog("connection-type");
 const closeTabDialog = new UnsavedDialog("unsaved");
 const localAi = import.meta.env.DEV && import.meta.env.MODE === "ai"
     && ["localhost", "127.0.0.1"].includes(window.location.hostname);
-const settings = new Settings(localAi ? mountAiIntegrationSettings : null);
+const hostedBetaAi = import.meta.env.HOSTED_BETA_AI && window.location.origin === "https://code-beta.circuitpython.org"
+    && document.getElementById("hosted-beta-ai-policy") !== null;
+const aiClient = (localAi || hostedBetaAi) ? createAiIntegrationClient(hostedBetaAi) : null;
+const settings = new Settings(aiClient ? container => mountAiIntegrationSettings(container, aiClient, hostedBetaAi) : null);
 
 const DEFAULT_EDITOR_FONT_SIZE = 16;
 const MIN_EDITOR_FONT_SIZE = 8;
@@ -1580,10 +1584,10 @@ document.addEventListener('DOMContentLoaded', async (event) => {
     await setupXterm();
     applySettings();
     updateUIConnected(false);
-    if (localAi) {
+    if (aiClient) {
         mountAiUndoButton();
         aiIntegrationPanel = createAiIntegrationPanel({captureSource: captureAiSource, applyResult: applyAiResult,
-            openSettings: showEditorSettings});
+            openSettings: showEditorSettings, client: aiClient});
     }
     getConnectButtons().forEach((element) => {
         element.addEventListener('click', async function(e) {
@@ -1622,7 +1626,7 @@ document.addEventListener('DOMContentLoaded', async (event) => {
                 await workflow.showConnect(getDocState());
             }
         }
-    } else if (!localAi) {
+    } else if (!aiClient) {
         await checkConnected();
     }
 });
