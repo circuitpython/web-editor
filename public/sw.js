@@ -1,4 +1,4 @@
-const CACHE_VERSION = "circuitpython-web-editor-v1";
+const CACHE_VERSION = "circuitpython-web-editor-v2";
 const APP_SHELL = [
     "/",
     "/index.html",

@@ -1,5 +1,15 @@
 # AI feature prototype
 
+## Hosted beta
+
+Open [the beta editor](https://code-beta.circuitpython.org/), save your own
+OpenAI or Claude API key in **Settings → AI provider keys**, then select **AI**
+in the footer. The keys are saved in that browser's settings for the beta site.
+The beta server forwards each AI request over HTTPS to its provider using your
+key without saving the key. Use **Remove** in Settings to clear a saved key.
+
+## Local development
+
 Run `npm run dev:ai` from the web editor checkout and open
 [http://localhost:5174/](http://localhost:5174/). The development server
 listens on this computer's loopback interface.
