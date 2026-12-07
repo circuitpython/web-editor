@@ -34,7 +34,9 @@ structured output the editor uses. For OpenAI, the editor checks availability
 against models with documented Responses API and structured output support.
 These checks use the providers' model listing APIs. The local server saves keys
 in a private file outside the checkout. On macOS the file is
-`~/Library/Application Support/CircuitPython Web Editor/ask-ai-keys.json`.
+`~/Library/Application Support/CircuitPython Web Editor/ai-integration-keys.json`.
+On first access, the editor migrates `ask-ai-keys.json` in that directory
+if `ai-integration-keys.json` is absent.
 Use **Remove** in Settings to delete a credential. Use a project API key
 from the linked API organization to use OpenAI credit grants.
 

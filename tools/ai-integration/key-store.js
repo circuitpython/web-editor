@@ -1,11 +1,13 @@
 import { constants } from "node:fs";
 import { lstat, mkdir, open, rename, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
 import { validateProvider, validateApiKey } from "./providers.js";
 
 const FILE_LIMIT = 4096;
+const KEY_STORE_FILENAME = "ai-integration-keys.json";
+const LEGACY_KEY_STORE_FILENAME = "ask-ai-keys.json";
 const pending = new Map();
 
 export class KeyStoreError extends Error {
@@ -22,7 +24,7 @@ export function defaultKeyStorePath() {
         : process.platform === "win32"
             ? join(process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local"), "CircuitPython Web Editor")
             : join(homedir(), ".config", "circuitpython-web-editor");
-    return join(base, "ask-ai-keys.json");
+    return join(base, KEY_STORE_FILENAME);
 }
 
 function privateEntry(stat, mode, directory = false) {
@@ -52,6 +54,8 @@ async function serialized(filePath, operation) {
 export function createKeyStore({filePath = defaultKeyStorePath()} = {}) {
     filePath = resolve(filePath);
     const directory = dirname(filePath);
+    const legacyFilePath = basename(filePath) === KEY_STORE_FILENAME
+        ? join(directory, LEGACY_KEY_STORE_FILENAME) : null;
     const flags = keys => ({openai: Object.hasOwn(keys, "openai"), anthropic: Object.hasOwn(keys, "anthropic")});
 
     async function prepareDirectory(create = false) {
@@ -65,17 +69,16 @@ export function createKeyStore({filePath = defaultKeyStorePath()} = {}) {
         return true;
     }
 
-    async function read() {
-        if (!await prepareDirectory()) return {};
+    async function readKeys(path) {
         let handle;
         try {
-            let existing;
-            try { existing = await lstat(filePath); } catch (error) {
-                if (error.code === "ENOENT") return {};
+            try {
+                privateEntry(await lstat(path), 0o600);
+                handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));
+            } catch (error) {
+                if (error.code === "ENOENT") return null;
                 throw error;
             }
-            privateEntry(existing, 0o600);
-            handle = await open(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));
             privateEntry(await handle.stat(), 0o600);
             const buffer = Buffer.alloc(FILE_LIMIT + 1);
             let length = 0;
@@ -100,6 +103,25 @@ export function createKeyStore({filePath = defaultKeyStorePath()} = {}) {
         } finally {
             await handle?.close();
         }
+    }
+
+    async function read() {
+        if (!await prepareDirectory()) return {};
+        const keys = await readKeys(filePath);
+        if (keys !== null || legacyFilePath === null) return keys ?? {};
+
+        if (await readKeys(legacyFilePath) !== null) {
+            // Use the current file if another instance migrated while we
+            // validated the legacy file. The same-directory rename is atomic.
+            const currentKeys = await readKeys(filePath);
+            if (currentKeys !== null) return currentKeys;
+            try {
+                await rename(legacyFilePath, filePath);
+            } catch (error) {
+                if (error.code !== "ENOENT") throw error;
+            }
+        }
+        return (await readKeys(filePath)) ?? {};
     }
 
     async function write(keys) {

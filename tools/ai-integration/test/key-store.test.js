@@ -2,15 +2,83 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, rm, stat, chmod, symlink, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { createKeyStore, KeyStoreError } from "../key-store.js";
+import { basename, dirname, join } from "node:path";
+import { createKeyStore, defaultKeyStorePath, KeyStoreError } from "../key-store.js";
 
-async function fixture(t) {
+async function fixture(t, filename = "keys.json") {
     const temporary = await mkdtemp(join(tmpdir(), "ai-integration-store-"));
     t.after(() => rm(temporary, {recursive: true, force: true}));
-    const filePath = join(temporary, "private", "keys.json");
+    const filePath = join(temporary, "private", filename);
     return {temporary, filePath, store: createKeyStore({filePath})};
 }
+
+test("first access migrates both providers to the new key file", async t => {
+    const filename = basename(defaultKeyStorePath());
+    assert.equal(filename, "ai-integration-keys.json");
+    const {store, filePath} = await fixture(t, filename);
+    const legacyPath = join(dirname(filePath), "ask-ai-keys.json");
+    const legacy = createKeyStore({filePath: legacyPath});
+    await legacy.set("openai", "legacy-openai-key");
+    await legacy.set("anthropic", "legacy-anthropic-key");
+
+    const reopened = createKeyStore({filePath});
+    const [flags, claudeKey] = await Promise.all([store.status(), reopened.get("anthropic")]);
+    assert.deepEqual(flags, {openai: true, anthropic: true});
+    assert.equal(claudeKey, "legacy-anthropic-key");
+    assert.equal(await reopened.get("openai"), "legacy-openai-key");
+    await assert.rejects(stat(legacyPath), {code: "ENOENT"});
+    if (process.platform !== "win32") {
+        assert.equal((await stat(filePath)).mode & 0o777, 0o600);
+    }
+});
+
+test("an existing new key file takes precedence over the legacy file", async t => {
+    const {store, filePath} = await fixture(t, "ai-integration-keys.json");
+    const legacyPath = join(dirname(filePath), "ask-ai-keys.json");
+    const legacy = createKeyStore({filePath: legacyPath});
+    await store.set("openai", "current-key");
+    await legacy.set("openai", "legacy-key");
+    assert.equal(await store.get("openai"), "current-key");
+    assert.equal(await legacy.get("openai"), "legacy-key");
+
+    await store.remove("openai");
+    assert.deepEqual(await createKeyStore({filePath}).status(), {openai: false, anthropic: false});
+    await writeFile(filePath, "invalid data");
+    await assert.rejects(store.status(), KeyStoreError);
+});
+
+test("malformed legacy data stays in place and is refused", async t => {
+    const {store, filePath} = await fixture(t, "ai-integration-keys.json");
+    const legacyPath = join(dirname(filePath), "ask-ai-keys.json");
+    await createKeyStore({filePath: legacyPath}).set("openai", "legacy-key");
+    const malformed = '{"openai":123}';
+    await writeFile(legacyPath, malformed);
+
+    await assert.rejects(store.status(), error => error instanceof KeyStoreError && !error.message.includes(malformed));
+    assert.equal(await readFile(legacyPath, "utf8"), malformed);
+    await assert.rejects(stat(filePath), {code: "ENOENT"});
+
+    await writeFile(legacyPath, '{"openai":"legacy-key"}');
+    assert.equal(await store.get("openai"), "legacy-key");
+    await assert.rejects(stat(legacyPath), {code: "ENOENT"});
+});
+
+test("insecure or symlinked legacy files are refused during migration", {skip: process.platform === "win32"}, async t => {
+    const {store, filePath, temporary} = await fixture(t, "ai-integration-keys.json");
+    const legacyPath = join(dirname(filePath), "ask-ai-keys.json");
+    await createKeyStore({filePath: legacyPath}).set("openai", "legacy-key");
+    await chmod(legacyPath, 0o644);
+    await assert.rejects(store.status(), KeyStoreError);
+    await assert.rejects(stat(filePath), {code: "ENOENT"});
+
+    await rm(legacyPath);
+    const target = join(temporary, "target.json");
+    await writeFile(target, '{"openai":"synthetic"}', {mode: 0o600});
+    await symlink(target, legacyPath);
+    await assert.rejects(store.status(), KeyStoreError);
+    assert.equal(await readFile(target, "utf8"), '{"openai":"synthetic"}');
+    await assert.rejects(stat(filePath), {code: "ENOENT"});
+});
 
 test("saved keys survive fresh store instances with independent provider replacement and removal", async t => {
     const {store, filePath} = await fixture(t);
