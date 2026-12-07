@@ -244,11 +244,7 @@ function languageExtensionsForPath(path) {
 const languageCompartment = new Compartment();
 
 // Track which path the editor's language plugin is currently configured
-// for, so we can decide whether a reconfigure is actually needed. We
-// can't compare against `workflow.currentFilename` because
-// `workflow.saveFileAs()` mutates that BEFORE the post-save
-// `setFilename` callback runs, so by the time we'd see it the
-// "old" path is already gone.
+// for, so we can decide whether a reconfigure is actually needed.
 let editorLanguagePath = null;
 
 function extensionKey(path) {
