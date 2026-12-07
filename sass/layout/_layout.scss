@@ -23,14 +23,30 @@
     }
 }
 
-#page-separator {
+#page-separator, #editor-ai-separator {
     display: none;
+    align-items: center;
+    justify-content: center;
+    background-color: #9d9d9d;
+
+    &::after {
+        content: "";
+        border-radius: 1px;
+        background-color: #555;
+    }
+}
+
+#page-separator {
     width: 0;
     top: 0;
     bottom: 0;
     right: 0;
     cursor: col-resize;
-    background-color: #9d9d9d;
+
+    &::after {
+        width: 2px;
+        height: 32px;
+    }
 
     &.active {
         display: flex;
@@ -50,9 +66,76 @@
         display: none;
         flex-direction: column;
         min-height: 0;
+        min-width: 0;
 
         &.active {
             display: flex;
+        }
+    }
+
+    // With AI hidden, Editor keeps its original place in the main flex row.
+    #editor-pages {
+        --editor-ai-separator-size: 8px;
+        display: contents;
+        min-height: 0;
+        min-width: 0;
+
+        @media (pointer: coarse) {
+            --editor-ai-separator-size: 12px;
+        }
+    }
+
+    #ai-page[hidden] {
+        display: none;
+    }
+
+    #editor-ai-separator {
+        flex: 0 0 var(--editor-ai-separator-size);
+        cursor: row-resize;
+        touch-action: none;
+        user-select: none;
+
+        &::after {
+            width: 32px;
+            height: 2px;
+        }
+
+        &:focus-visible {
+            outline: 2px solid $purple;
+            outline-offset: -2px;
+        }
+    }
+
+    &.ai-layout {
+        #editor-pages {
+            display: flex;
+            flex: 1 1 100%;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        #editor-page.active, #ai-page:not([hidden]) {
+            display: flex;
+            flex: 1 1 0%;
+            flex-direction: column;
+            min-height: 0;
+            min-width: 0;
+            overflow: hidden;
+        }
+
+        #serial-page.active {
+            overflow: hidden;
+        }
+
+        #editor-pages.has-editor-ai-split {
+            > #ai-page:not([hidden]) {
+                flex: 0 1 var(--ai-panel-height, auto);
+                max-height: calc((100% - var(--editor-ai-separator-size)) * .8);
+            }
+
+            > #editor-ai-separator:not([hidden]) {
+                display: flex;
+            }
         }
     }
 }
@@ -176,6 +259,16 @@
         }
     }
 
+    #undo-ai-edit {
+        align-self: flex-start;
+        flex: 0 0 auto;
+        margin: 6px 10px;
+
+        &[hidden] {
+            display: none;
+        }
+    }
+
     #editor {
         flex: 1 1 0%;
         min-height: 0;
@@ -264,13 +357,27 @@
     }
 
     &.settings-dialog {
+        max-height: calc(var(--vh, 1vh) * 100 - 16px);
+
+        &.is--visible {
+            display: flex;
+            flex-direction: column;
+        }
+
+        > .buttons {
+            flex: none;
+        }
+
         #settings-content {
             padding-top: 10px;
             display: grid;
             grid-template-columns: max-content minmax(120px, 1fr);
             gap: 12px 20px;
             align-items: center;
+            min-height: 0;
             min-width: 300px;
+            overflow-y: auto;
+
             label {
                 i {
                     margin-right: 3px;
@@ -279,6 +386,15 @@
             }
             input, select {
                 width: 100%;
+            }
+        }
+
+        @media (max-width: $screen-xs-max) {
+            width: min(400px, calc(100% - 16px));
+
+            #settings-content {
+                grid-template-columns: max-content minmax(0, 1fr);
+                min-width: 0;
             }
         }
     }
@@ -347,6 +463,27 @@
             i {
                 font-size: 16px;
                 padding-left: 0;
+            }
+        }
+
+        &.has-ai-panel {
+            padding-left: 6px;
+            padding-right: 6px;
+
+            .mode-button {
+                font-size: 1em;
+                padding: .5em .65em;
+                margin-right: .3em;
+                min-height: 40px;
+            }
+
+            .purple-button {
+                margin-left: 5px;
+            }
+
+            #connection-indicator {
+                margin-right: .2em;
+                min-width: 1.3em;
             }
         }
     }

@@ -444,16 +444,22 @@ except ImportError:
         return (await this._saveFileContents(path)) !== false;
     }
 
-    async saveFileAs() {
-        let path = await this.saveFileDialog();
+    async saveFileAs({suggestedFilename, verifyTarget} = {}) {
+        const path = await this.saveFileDialog({suggestedFilename});
         // Normalize undefined to null so callers can use a single check.
         if (path == null) {
             return null;
         }
+        // Optional synchronous guard for callers that own a particular
+        // editor/connection snapshot while the user chooses a destination.
+        verifyTarget?.(path);
         // check if filename exists
         if (path != this.currentFilename && await this.fileExists(path) && !window.confirm("Overwrite existing file '" + path + "'?")) {
             return null;
         }
+        // Existence checks and the overwrite prompt may have outlived the
+        // caller's target. Check again immediately before starting the save.
+        verifyTarget?.(path);
         if (!await this.saveFile(path)) {
             return null;
         }
@@ -480,8 +486,8 @@ except ImportError:
     }
 
     // Open a file dialog and return the path or null if canceled
-    async saveFileDialog() {
-        return await this._fileDialog.open(this.fileHelper, FILE_DIALOG_SAVE);
+    async saveFileDialog({suggestedFilename} = {}) {
+        return await this._fileDialog.open(this.fileHelper, FILE_DIALOG_SAVE, null, true, {suggestedFilename});
     }
 
     async openFileDialog(callback) {

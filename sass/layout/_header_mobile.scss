@@ -24,7 +24,9 @@
 
 #mobile-editor-bar {
     display: none;
+    flex: 0 0 auto;
     padding: 0 10px;
+    position: relative;
 
     #mobile-menu {
         float: left;
@@ -44,8 +46,9 @@
     #mobile-menu-contents {
         position: absolute;
         z-index: 2;
-        width: 100vw;
+        top: 100%;
         left: 0;
+        right: 0;
 
         &.hidden {
             display: none;
