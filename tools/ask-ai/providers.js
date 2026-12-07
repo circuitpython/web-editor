@@ -5,7 +5,7 @@
 // https://platform.claude.com/docs/en/api/models/list
 // Effort: https://developers.openai.com/api/docs/guides/deployment-checklist
 // https://platform.claude.com/docs/en/build-with-claude/effort
-import {isAiSaveFilename} from "../../js/common/ask-ai-result.js";
+import {isAiSaveFilename} from "../../js/common/ai-integration-result.js";
 
 export const PROGRAM_LIMIT = 64 * 1024;
 export const PROMPT_LIMIT = 8 * 1024;

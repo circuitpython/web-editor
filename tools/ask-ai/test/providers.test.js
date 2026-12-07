@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { generateProgram, listProviderModels, ProviderError, PROGRAM_LIMIT, PROMPT_LIMIT, PROVIDER_MODELS, OPENAI_COMPATIBLE_MODELS } from "../providers.js";
-import {isAiSaveFilename} from "../../../js/common/ask-ai-result.js";
+import {isAiSaveFilename} from "../../../js/common/ai-integration-result.js";
 
 const input = { provider: "openai", apiKey: "private-test-key", prompt: "Print hello", source: "" };
 const openai = (text = JSON.stringify({ source: "print('hello')\n" })) => ({

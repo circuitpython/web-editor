@@ -1,5 +1,5 @@
 import {mountAiPanel} from "../layout.js";
-import {isAiSaveFilename} from "./ask-ai-result.js";
+import {isAiSaveFilename} from "./ai-integration-result.js";
 import {loadSetting, saveSetting} from "./utilities.js";
 
 // Local development helper. The server uses the provider keys saved in Settings.

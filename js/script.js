@@ -32,8 +32,8 @@ import './layout.js'; // load for side effects only
 import { setupPlotterChart } from "./common/plotter.js";
 import { mainContent, showEditor, showSerial, refitTerminal } from './layout.js';
 import { registerPWA } from "./common/pwa.js";
-import { createAskAi } from "./common/ask-ai.js";
-import { mountAskAiSettings } from "./common/ask-ai-settings.js";
+import { createAskAi } from "./common/ai-integration.js";
+import { mountAskAiSettings } from "./common/ai-integration-settings.js";
 
 registerPWA();
 
