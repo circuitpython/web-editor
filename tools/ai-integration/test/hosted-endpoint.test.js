@@ -109,6 +109,17 @@ test("selected-provider model discovery preserves successful empty lists and fix
     assert.deepEqual(calls, [{provider: "openai", apiKey: KEY}, {provider: "anthropic", apiKey: KEY}]);
 });
 
+test("hosted model discovery reports rejected keys while keeping the default model available", async () => {
+    const handler = createHostedAiHandler({fetchImpl: async () => new Response(KEY, {status: 403})});
+    const response = await handler(request("/ai-integration/models", {provider: "openai"}));
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+        models: [defaultModelEntry("openai")],
+        error: "Could not load available models. Showing the default model.",
+        errorCode: "provider_auth",
+    });
+});
+
 test("hosted adapter uses fixed upstream HTTPS endpoints and manual redirects without leaking credentials", async () => {
     const calls = [];
     const handler = createHostedAiHandler({fetchImpl: async (url, options) => {

@@ -205,7 +205,11 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
         for (const [provider, name] of Object.entries(PROVIDERS)) {
             const entry = catalog?.[provider];
             if (!entry) continue;
-            if (entry.error) messages.push(`Could not check ${name} models. Showing the default.`);
+            if (entry.errorCode === "provider_auth") {
+                messages.push(`${name} rejected this API key or account access when listing models. Showing the default.`);
+            } else if (entry.error) {
+                messages.push(`Could not check ${name} models. Showing the default.`);
+            }
             if (!entry.models.length) {
                 messages.push(`No compatible ${name} models are available for this key.`);
                 continue;

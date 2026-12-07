@@ -1626,7 +1626,7 @@ document.addEventListener('DOMContentLoaded', async (event) => {
                 await workflow.showConnect(getDocState());
             }
         }
-    } else if (!aiClient) {
+    } else if (!localAi) {
         await checkConnected();
     }
 });

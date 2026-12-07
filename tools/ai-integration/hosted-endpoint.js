@@ -74,8 +74,8 @@ function fields(input, allowed) {
 
 /** Request-scoped BYOK endpoints for the beta origin; no storage or CORS. */
 export function createHostedAiHandler({generate = generateProgram, listModels = listProviderModels, fetchImpl = fetch} = {}) {
-    // Workers before 2026-12-22 may lack redirect:'error'. Manual never follows
-    // redirects; the provider adapter rejects the returned non-2xx response.
+    // Manual redirects keep provider credentials at their original destination
+    // even when the Workers fetch_redirect_error compatibility flag is disabled.
     const providerFetch = (url, options) => fetchImpl(url, {...options, redirect: "manual"});
     return async request => {
         try {
@@ -102,8 +102,12 @@ export function createHostedAiHandler({generate = generateProgram, listModels = 
                 validateProvider(input.provider);
                 try {
                     return send(200, {models: await listModels({provider: input.provider, apiKey}, options)});
-                } catch {
-                    return send(200, {models: [defaultModelEntry(input.provider)], error: MODELS_FALLBACK});
+                } catch (error) {
+                    const fallback = {models: [defaultModelEntry(input.provider)], error: MODELS_FALLBACK};
+                    if (error instanceof ProviderError && error.code === "provider_auth") {
+                        fallback.errorCode = "provider_auth";
+                    }
+                    return send(200, fallback);
                 }
             }
             fields(input, ["provider", "prompt", "source", "model", "effort"]);
