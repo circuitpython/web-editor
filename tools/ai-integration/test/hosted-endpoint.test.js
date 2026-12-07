@@ -120,12 +120,15 @@ test("hosted model discovery reports rejected keys while keeping the default mod
     });
 });
 
-test("hosted adapter uses fixed upstream HTTPS endpoints and manual redirects without leaking credentials", async () => {
+test("hosted adapter uses fixed upstream HTTPS endpoints, no caching and manual redirects", async () => {
     const calls = [];
     const handler = createHostedAiHandler({fetchImpl: async (url, options) => {
         calls.push({url, options});
         assert.equal(options.redirect, "manual");
         assert.equal(options.credentials, "omit");
+        assert.equal(Object.hasOwn(options, "cache"), false);
+        assert.equal(options.headers["Cache-Control"], "no-cache, no-store");
+        assert.deepEqual(options.cf, {cacheTtlByStatus: {"100-599": -1}});
         if (url.endsWith("/models")) return json({data: []});
         if (url.endsWith("/messages")) return json({type: "message", role: "assistant", stop_reason: "end_turn", content: [{type: "text", text: '{"source":"print(1)"}'}]});
         return new Response(KEY + " private upstream response", {status: 302, headers: {Location: "https://attacker.example"}});
