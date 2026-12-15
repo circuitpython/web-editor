@@ -15,7 +15,7 @@ import initRuffFormatter, { PositionEncoding, Workspace } from "@astral-sh/ruff-
 import { circuitpythonHighlight } from "./common/circuitpython_highlight.js";
 import { getFileIcon } from "./common/file_dialog.js";
 import { BLEFileTransferTimeoutError } from "./common/ble-file-transfer.js";
-import { embeddedWifiEnabled, wireEmbeddedFooter } from "./common/embedded-wifi.js";
+import { embeddedWifiEnabled, embeddedWifiPreviewRequested, wireEmbeddedFooter } from "./common/embedded-wifi.js";
 import { mountEmbeddedWifiAi } from "./common/embedded-wifi-ai.js";
 
 import { Terminal } from '@xterm/xterm';
@@ -1681,7 +1681,7 @@ document.addEventListener('DOMContentLoaded', async (event) => {
                 await workflow.showConnect(getDocState());
             }
         }
-    } else if (embeddedWifiEnabled()) {
+    } else if (embeddedWifiPreviewRequested()) {
         if (await loadWorkflow(CONNTYPE.Web)) {
             await workflow.showConnect(getDocState());
         }

@@ -5,6 +5,8 @@ const CHECK_EDITOR = "circuitpython:check-embedded-editor";
 const CHANGE_CONNECTION = "circuitpython:change-connection";
 const SHOW_EMBEDDED_AI = "circuitpython:show-embedded-ai";
 const OPEN_EMBEDDED_AI_SETTINGS = "circuitpython:open-embedded-ai-settings";
+const BETA_ORIGIN = "https://code-beta.circuitpython.org";
+const EDITOR_READY_TIMEOUT_MS = 8000;
 let embeddedAiHost = null;
 
 function setEmbeddedAiHost(host) {
@@ -33,6 +35,7 @@ function parseBoardAddress(value, allowGenericHost) {
 }
 
 function showBoard(board, chooseConnection) {
+    const boardPage = new URL("/code/", board);
     const dialog = document.getElementById("embedded-wifi");
     const signIn = dialog.querySelector(".embedded-wifi-sign-in");
     const toolbar = dialog.querySelector(".embedded-wifi-toolbar");
@@ -53,8 +56,9 @@ function showBoard(board, chooseConnection) {
     login.textContent = "Once the board page opens, continue to the editor.";
     open.hidden = false;
     open.disabled = true;
-    let editorOpened = false;
+    let editorRequested = false;
     let editorLoaded = false;
+    let hasOpenedEditor = false;
     let editorReadyTimer;
     let aiEditor = null;
 
@@ -75,53 +79,79 @@ function showBoard(board, chooseConnection) {
         workspace.prepend(frame);
     };
 
+    function stopWaitingForEditor() {
+        clearTimeout(editorReadyTimer);
+        editorReadyTimer = undefined;
+    }
+
+    function releaseBoard() {
+        stopWaitingForEditor();
+        closeAiEditor();
+        session.abort();
+        frame.remove();
+    }
+
+    function confirmLeavingEditor() {
+        return !hasOpenedEditor || window.confirm("Save any edits in the board editor before leaving. Close the board editor?");
+    }
+
+    function openBoardPage() {
+        if (closeBoard(false)) window.location.assign(boardPage.href);
+    }
+
+    function editorUnavailable() {
+        stopWaitingForEditor();
+        if (hasOpenedEditor) {
+            login.textContent = "The embedded editor couldn’t reopen.";
+        } else {
+            openBoardPage();
+        }
+    }
+
     function waitForEditor() {
         toolbar.hidden = false;
         toolbar.classList.add("embedded-wifi-opening");
         frame.style.visibility = "hidden";
         login.textContent = "Opening the board editor…";
-        clearTimeout(editorReadyTimer);
-        editorReadyTimer = setTimeout(() => {
-            login.textContent = "The board editor hasn’t finished opening. Use Change to return to connection options.";
-        }, 8000);
+        editorReadyTimer ??= setTimeout(editorUnavailable, EDITOR_READY_TIMEOUT_MS);
     }
 
     open.onclick = () => {
-        editorOpened = true;
+        editorRequested = true;
         open.hidden = true;
         waitForEditor();
         frame.title = "Board editor";
         frame.sandbox.add("allow-scripts");
-        const editorUrl = new URL("/code/", board);
+        const editorUrl = new URL(boardPage);
         editorUrl.hash = new URLSearchParams({"embedded-parent": location.origin}).toString();
         frame.src = editorUrl.href;
         change.focus();
     };
 
     function closeBoard(switchWorkflow) {
-        if (editorOpened && toolbar.hidden && !window.confirm("Save any edits in the board editor before switching. Close the board editor?")) return;
-        clearTimeout(editorReadyTimer);
-        closeAiEditor();
-        session.abort();
-        frame.remove();
+        if (!confirmLeavingEditor()) return false;
+        releaseBoard();
         dialog.close();
         if (switchWorkflow) chooseConnection?.();
+        return true;
     }
     change.onclick = () => closeBoard(true);
+    dialog.querySelector(".embedded-wifi-fallback").onclick = openBoardPage;
     signIn.querySelector(".embedded-wifi-sign-in-change").onclick = change.onclick;
     dialog.oncancel = event => {
         event.preventDefault();
         closeBoard(false);
     };
     window.addEventListener("message", event => {
-        if (!editorOpened || event.origin !== board.origin || event.source !== frame.contentWindow) return;
+        if (!editorRequested || event.origin !== board.origin || event.source !== frame.contentWindow) return;
         if (event.data === EDITOR_READY || event.data?.type === EDITOR_READY) {
             if (!editorLoaded) return;
-            clearTimeout(editorReadyTimer);
             if (embeddedAiHost && !event.data?.supportsHostedAi) {
-                login.textContent = "Hosted AI is unavailable in this board editor build. Use Change to return to connection options.";
+                editorUnavailable();
                 return;
             }
+            stopWaitingForEditor();
+            hasOpenedEditor = true;
             toolbar.hidden = true;
             frame.style.visibility = "";
             if (embeddedAiHost && !aiEditor) {
@@ -139,7 +169,7 @@ function showBoard(board, chooseConnection) {
         }
     }, {signal: session.signal});
     frame.addEventListener("load", () => {
-        if (editorOpened) {
+        if (editorRequested) {
             closeAiEditor();
             waitForEditor();
             editorLoaded = true;
@@ -148,7 +178,7 @@ function showBoard(board, chooseConnection) {
             open.disabled = false;
             open.focus();
         }
-    });
+    }, {signal: session.signal});
 
     dialog.showModal();
 }
@@ -193,9 +223,13 @@ function wireEmbeddedFooter(aiCommands) {
     announceReady();
 }
 
-function embeddedWifiEnabled() {
+function embeddedWifiPreviewRequested() {
     return window.top === window && location.protocol === "https:"
         && new URLSearchParams(location.search).has("embedded-wifi");
+}
+
+function embeddedWifiEnabled() {
+    return (window.top === window && location.origin === BETA_ORIGIN) || embeddedWifiPreviewRequested();
 }
 
 function wireEmbeddedWifi(modal, closeConnectDialog, chooseConnection) {
@@ -228,4 +262,4 @@ function wireEmbeddedWifi(modal, closeConnectDialog, chooseConnection) {
     });
 }
 
-export {embeddedWifiEnabled, setEmbeddedAiHost, wireEmbeddedFooter, wireEmbeddedWifi};
+export {embeddedWifiEnabled, embeddedWifiPreviewRequested, setEmbeddedAiHost, wireEmbeddedFooter, wireEmbeddedWifi};
