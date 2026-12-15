@@ -126,12 +126,49 @@
         <div id="footer-bar">
             <button id="btn-mode-editor" class="mode-button active">Editor</button>
             <button id="btn-mode-serial" class="mode-button">Serial</button>
-            <span id="connection-indicator" aria-label="" title="" hidden></span>
+            <div class="footer-connection">
+                <span id="connection-indicator" aria-label="" title="" hidden></span>
+                <span id="connection-name" hidden></span>
+                <button type="button" class="purple-button connection-change" aria-label="Change connection" hidden>Change</button>
+            </div>
             <div class="spacer"></div>
             <button class="purple-button btn-settings">Settings<i class="fa-solid fa-gear"></i></button>
             <button class="purple-button btn-info" disabled>Info<i class="fa-solid fa-info-circle"></i></button>
         </div>
     </div>
+
+    <dialog id="embedded-wifi" aria-label="Embedded board editor">
+        <section class="embedded-wifi-sign-in" aria-labelledby="embedded-wifi-sign-in-heading" hidden>
+            <div class="embedded-wifi-sign-in-card">
+                <h2 id="embedded-wifi-sign-in-heading">Sign in to your board</h2>
+                <p id="embedded-wifi-address"></p>
+                <p>Enter your board’s Web Workflow password when Chrome asks. Leave the username blank.</p>
+                <div class="embedded-wifi-sign-in-actions">
+                    <button type="button" class="purple-button embedded-wifi-sign-in-start">Sign in</button>
+                    <button type="button" class="purple-button embedded-wifi-sign-in-change" aria-label="Change connection">Change</button>
+                </div>
+            </div>
+        </section>
+        <div class="embedded-wifi-toolbar" hidden>
+            <p class="embedded-wifi-login" role="status">Once the board page opens, continue to the editor.</p>
+            <button type="button" class="purple-button embedded-wifi-open">Continue to editor</button>
+            <button type="button" class="purple-button embedded-wifi-fallback">Open the board’s own page</button>
+            <button type="button" class="purple-button embedded-wifi-change" aria-label="Change connection">Change</button>
+        </div>
+        <div class="embedded-wifi-workspace" hidden>
+            <aside class="embedded-wifi-ai" aria-label="AI controls" hidden>
+                <div class="embedded-wifi-ai-actions">
+                    <button type="button" class="purple-button embedded-wifi-ai-toggle"
+                        aria-controls="embedded-wifi-ai-panel">Hide AI</button>
+                    <button type="button" class="purple-button embedded-wifi-ai-keys">API keys</button>
+                </div>
+            </aside>
+        </div>
+    </dialog>
+    <dialog class="embedded-wifi-ai-settings" aria-label="AI provider keys">
+        <div class="embedded-wifi-ai-settings-content"></div>
+        <form method="dialog"><button type="submit" class="purple-button">Done</button></form>
+    </dialog>
 
     <!-- Loading Animation -->
     <div class="loader" id="loader">
@@ -278,6 +315,23 @@
         <i class="fa-solid fa-2x fa-xmark text-white bg-primary p-3 popup-modal__close"></i>
         <div id="web-instructions" class="connection-layout content">
             <p class="connect-back-row"><a href="#" class="connect-back"><i class="fa-solid fa-arrow-left"></i> Choose a different workflow</a></p>
+            <section class="embedded-wifi-options" hidden>
+                <h1>Connect over Wi-Fi</h1>
+                <form class="embedded-wifi-form">
+                    <label>Board IP or .local name
+                        <input name="board-address" type="text" inputmode="url" autocapitalize="off"
+                            autocomplete="off" spellcheck="false" placeholder="circuitpython.local">
+                    </label>
+                    <button type="submit" class="purple-button">Connect in this tab</button>
+                    <div class="embedded-wifi-error" role="status"></div>
+                    <div class="embedded-wifi-alternative">
+                        <button type="submit" class="embedded-wifi-direct" value="board-page" formnovalidate>Open the board’s own page</button>
+                    </div>
+                </form>
+                <details class="embedded-wifi-setup">
+                    <summary>Wi-Fi setup help</summary>
+                </details>
+            </section>
             <section class="step">
                 <div class="step-number"></div>
                 <div class="step-content">

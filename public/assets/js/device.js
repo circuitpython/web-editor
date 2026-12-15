@@ -5,6 +5,10 @@ let SITE = "https://code.circuitpython.org";
 if (location.hostname == "localhost" || location.hostname == "127.0.0.1") {
     // For development purposes
     SITE = `${location.protocol}//${location.host}`;
+} else if (window.parent !== window
+        && new URLSearchParams(location.hash.slice(1)).get("embedded-parent") === "https://code-beta.circuitpython.org") {
+    // The board bootstrap is served from production, including in the hosted beta editor.
+    SITE = "https://code-beta.circuitpython.org";
 }
 
 async function fetchLocation(location, options = {}) {
@@ -23,7 +27,7 @@ async function fetchLocation(location, options = {}) {
 
 function replaceAssetLinks(code) {
     code = code.replace(/srcset="(.*? 1x)(,\n?\s*)(.*? 2x)(,\n?\s*)(.*? 3x)"/gmi, (all, a, b, c, d, e) => {
-        return `srcset="${SITE}${a}${b}${SITE}/${c}${d}${SITE}/${e}"`;
+        return `srcset="${SITE}${a}${b}${SITE}${c}${d}${SITE}${e}"`;
     });
 
     code = code.replace(/(href|src|srcset)="(\/assets\/.*?)"/gmi, (all, a, b) => {

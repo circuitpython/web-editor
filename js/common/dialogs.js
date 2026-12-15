@@ -8,7 +8,36 @@ const SELECTOR_BLACKOUT = "#blackout";
 const SELECTOR_CLICKBLOCK = "#clickblock";
 const BLACKOUT_ZINDEX = 1000;
 
-var modalLayers = [];
+const modalLayers = [];
+let scrollBeforeModal = 0;
+let overflowBeforeModal = '';
+
+function closeSingleModal() {
+    if (modalLayers.length === 1) {
+        modalLayers[0].owner.close();
+    }
+}
+
+function closeTopModal() {
+    const top = modalLayers.at(-1);
+    if (modalLayers.length > 1 && top.modal.classList.contains('closable')) {
+        top.owner.close();
+    }
+}
+
+function updateModalLayers() {
+    for (const [index, {modal}] of modalLayers.entries()) {
+        modal.style.zIndex = BLACKOUT_ZINDEX + 3 + index * 2;
+    }
+    // Cover the lower dialogs so an outside click can dismiss only the top one.
+    const clickBlock = document.querySelector(SELECTOR_CLICKBLOCK);
+    if (clickBlock) {
+        clickBlock.classList.toggle('is-blacked-out', modalLayers.length > 1);
+        if (modalLayers.length > 1) {
+            clickBlock.style.zIndex = Number(modalLayers.at(-1).modal.style.zIndex) - 1;
+        }
+    }
+}
 
 class GenericModal {
     constructor(modalId) {
@@ -18,7 +47,6 @@ class GenericModal {
         this._reject = null;
         this.closeModal = this._closeModal.bind(this);
         this._elements = {};
-        this._modalLayerId;
         this._trap = null;
     }
 
@@ -88,20 +116,19 @@ class GenericModal {
     }
 
     _addModalLayer(modal) {
-        if (modalLayers < 1) {
+        if (!modalLayers.length) {
+            scrollBeforeModal = window.scrollY;
+            overflowBeforeModal = document.body.style.overflow;
             const bodyBlackout = document.querySelector(SELECTOR_BLACKOUT);
             if (bodyBlackout) {
                 bodyBlackout.classList.add('is-blacked-out');
                 bodyBlackout.style.zIndex = BLACKOUT_ZINDEX;
+                bodyBlackout.style.top = `${scrollBeforeModal}px`;
+                bodyBlackout.addEventListener('click', closeSingleModal);
             }
-            this._addDialogElement('bodyBlackout', bodyBlackout, 'click', this._closeModal);
+            document.querySelector(SELECTOR_CLICKBLOCK)?.addEventListener('click', closeTopModal);
             document.body.style.overflow = 'hidden';
-            bodyBlackout.style.top = `${window.scrollY}px`;
         }
-
-        modalLayers.push(this);
-        this._modalLayerId = modalLayers.length;
-        modal.style.zIndex = BLACKOUT_ZINDEX + 1 + (this._modalLayerId * 2);
 
         if (!this._trap && modal.dataset.tabbable !== "false"){
             this._trap = focusTrap.createFocusTrap(modal, {
@@ -110,51 +137,30 @@ class GenericModal {
             });
         }
 
-        if (modalLayers.length >= 2) {
-            // Then we will make it so the clickblock layer appears
-            const clickBlock = document.querySelector(SELECTOR_CLICKBLOCK);
-            if (clickBlock) {
-                clickBlock.classList.add('is-blacked-out');
-                clickBlock.style.zIndex = modal.style.zIndex - 1;
-                // Remove any existing events from clickblock
-                const topmostDialog = modalLayers[modalLayers.length - 2];
-                clickBlock.removeEventListener("click", topmostDialog.close.bind(topmostDialog));
-                if (modal.classList.contains("closable")) {
-                    clickBlock.addEventListener("click", this.close.bind(this));
-                }
-            }
-        }
+        modalLayers.push({owner: this, modal});
+        updateModalLayers();
         document.body.appendChild(modal);
     }
 
-    _removeTopModalLayer() {
-        const modal = modalLayers.pop();
-        if (modalLayers.length < 1) {
+    _removeModalLayer() {
+        const index = modalLayers.findIndex(({owner}) => owner === this);
+        if (index < 0) return;
+        const [{modal}] = modalLayers.splice(index, 1);
+        modal.remove();
+        updateModalLayers();
+
+        if (!modalLayers.length) {
             const bodyBlackout = document.querySelector(SELECTOR_BLACKOUT);
             if (bodyBlackout) {
                 bodyBlackout.classList.remove('is-blacked-out');
-                const scrollY = document.body.style.top;
-                document.body.style.overflow = '';
-                window.scrollTo(0, parseInt(scrollY || '0') * -1);
+                bodyBlackout.removeEventListener('click', closeSingleModal);
             }
-        } else {
-            const clickBlock = document.querySelector(SELECTOR_CLICKBLOCK);
-            if (clickBlock) {
-                if (modalLayers.length < 2) {
-                    clickBlock.classList.remove('is-blacked-out');
-                } else {
-                    // Move click block just underneath topmost layer
-                    clickBlock.style.zIndex = modalLayers[modalLayers.length - 1].style.zIndex - 1;
-                    clickBlock.removeEventListener("click", this.close.bind(this));
-                    // if the topmost modal has the closable class then:
-                    if (modal.getModal().classList.contains("closable")) {
-                        // Clickblock needs to have a click event added that will close the top most dialog
-                        clickBlock.addEventListener("click", modal.close.bind(modal));
-                    }
-                }
+            document.querySelector(SELECTOR_CLICKBLOCK)?.removeEventListener('click', closeTopModal);
+            document.body.style.overflow = overflowBeforeModal;
+            if (window.scrollY !== scrollBeforeModal) {
+                window.scrollTo(0, scrollBeforeModal);
             }
         }
-        modal.getModal().remove();
     }
 
     _openModal() {
@@ -180,10 +186,10 @@ class GenericModal {
 
         if (this._currentModal) {
             if (this._trap) {
-                this._trap.deactivate();
+                this._trap.deactivate({returnFocus: modalLayers.at(-1)?.owner === this});
                 this._trap = null;
             }
-            this._removeTopModalLayer();
+            this._removeModalLayer();
             this._removeAllDialogElements();
             this._currentModal.classList.remove('is--visible');
             this._currentModal = null;
@@ -191,7 +197,7 @@ class GenericModal {
     }
 
     _returnValue(value) {
-        this._resolve(value);
+        this._resolve?.(value);
         this._resolve = null;
         this._reject = null;
         this._closeModal();
@@ -218,6 +224,7 @@ class GenericModal {
     }
 
     async open() {
+        if (this.isOpen()) this.close();
         this._currentModal = this._openModal();
 
         let p = new Promise((resolve, reject) => {

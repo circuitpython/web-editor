@@ -15,6 +15,8 @@ import initRuffFormatter, { PositionEncoding, Workspace } from "@astral-sh/ruff-
 import { circuitpythonHighlight } from "./common/circuitpython_highlight.js";
 import { getFileIcon } from "./common/file_dialog.js";
 import { BLEFileTransferTimeoutError } from "./common/ble-file-transfer.js";
+import { embeddedWifiEnabled, embeddedWifiPreviewRequested, wireEmbeddedFooter } from "./common/embedded-wifi.js";
+import { mountEmbeddedWifiAi } from "./common/embedded-wifi-ai.js";
 
 import { Terminal } from '@xterm/xterm';
 import { WebLinksAddon } from '@xterm/addon-web-links';
@@ -60,6 +62,7 @@ let editorTabs = [];
 let activeEditorTabId = null;
 let aiIntegrationPanel = null;
 let undoAiEditButton = null;
+let openEmbeddedAiSettings = null;
 const tabsWithAiUndo = new WeakSet();
 
 const btnRestart = document.querySelector('.btn-restart');
@@ -78,6 +81,7 @@ const btnSettings = document.querySelector('.btn-settings');
 const terminalTitle = document.getElementById('terminal-title');
 const serialPlotter = document.getElementById('plotter');
 const connectionIndicator = document.getElementById('connection-indicator');
+const connectionName = document.getElementById('connection-name');
 const editorTabsElement = document.getElementById('editor-tabs');
 const editorTabSelect = document.getElementById('editor-tab-select');
 
@@ -89,7 +93,17 @@ const localAi = import.meta.env.DEV && import.meta.env.MODE === "ai"
 const hostedBetaAi = import.meta.env.HOSTED_BETA_AI && window.location.origin === "https://code-beta.circuitpython.org"
     && document.getElementById("hosted-beta-ai-policy") !== null;
 const aiClient = (localAi || hostedBetaAi) ? createAiIntegrationClient(hostedBetaAi) : null;
-const settings = new Settings(aiClient ? container => mountAiIntegrationSettings(container, aiClient, hostedBetaAi) : null);
+const settings = new Settings(container => {
+    if (aiClient) return mountAiIntegrationSettings(container, aiClient, hostedBetaAi);
+    if (!openEmbeddedAiSettings) return;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "purple-button embedded-wifi-ai-settings-button";
+    button.textContent = "Open hosted AI settings";
+    button.onclick = openEmbeddedAiSettings;
+    container.append(button);
+    return () => button.remove();
+});
 
 const DEFAULT_EDITOR_FONT_SIZE = 16;
 const MIN_EDITOR_FONT_SIZE = 8;
@@ -1092,9 +1106,17 @@ async function debugLog(msg) {
     state.terminal.writeln(`${debugMessageAnsi}${msg}\x1b[0m`);
 }
 
+function setConnectionName(name) {
+    connectionName.textContent = name;
+    connectionName.title = name;
+    connectionName.hidden = !name;
+}
+
 function updateUIConnected(isConnected) {
     const buttonState = getConnectButtonState(isConnected);
     const indicatorState = getConnectionIndicatorState(isConnected);
+    const boardAddress = isConnected && workflow?.type === CONNTYPE.Web ? workflow.host : "";
+    setConnectionName(boardAddress || "");
 
     if (indicatorState) {
         connectionIndicator.innerHTML = `<i class="${indicatorState.iconClass}"></i>`;
@@ -1154,6 +1176,18 @@ async function loadEditor() {
     }
 
     updateUIConnected(!!workflow?.connectionStatus());
+
+    if (workflow?.type === CONNTYPE.Web && workflow.connectionStatus()) {
+        const fileHelper = workflow.fileHelper;
+        fileHelper.versionInfo().then(info => {
+            if (workflow?.fileHelper === fileHelper && workflow.connectionStatus()
+                    && typeof info?.board_name === "string" && info.board_name.trim()) {
+                setConnectionName(info.board_name.trim());
+            }
+        }).catch(() => {
+            // Keep the address if the board can't provide a name.
+        });
+    }
 
     // Show the Device Info dialog once per fresh connect, regardless of
     // workflow (Web / USB / BLE). This is where the firmware-update
@@ -1499,8 +1533,21 @@ function captureAiSource() {
     return {source: doc.toString(), snapshot: {tab, path: tab.path, doc}};
 }
 
+function captureEmbeddedAiSource() {
+    if (workflow?.type !== CONNTYPE.Web || !workflow.connectionStatus()) {
+        throw new Error("Connect to the Wi-Fi board before using AI.");
+    }
+    const captured = captureAiSource();
+    captured.snapshot.board = {workflow, fileHelper: workflow.fileHelper};
+    return captured;
+}
+
 function verifyAiTarget(snapshot, signal) {
     signal.throwIfAborted();
+    if (snapshot.board && (workflow !== snapshot.board.workflow
+            || workflow.fileHelper !== snapshot.board.fileHelper || !workflow.connectionStatus())) {
+        throw new Error("The board connection changed while the AI was working.");
+    }
     if (getActiveTab() !== snapshot.tab || snapshot.tab.path !== snapshot.path || editor.state.doc !== snapshot.doc) {
         throw new Error("The editor changed while the AI was working. Select Apply again to use the current code.");
     }
@@ -1568,6 +1615,7 @@ function updateAiUndoButton() {
 }
 
 function mountAiUndoButton() {
+    if (undoAiEditButton) return;
     undoAiEditButton = document.createElement("button");
     undoAiEditButton.type = "button";
     undoAiEditButton.id = "undo-ai-edit";
@@ -1584,10 +1632,17 @@ document.addEventListener('DOMContentLoaded', async (event) => {
     await setupXterm();
     applySettings();
     updateUIConnected(false);
+    wireEmbeddedFooter({captureSource: captureEmbeddedAiSource, applyResult: applyAiResult,
+        mountControls(openHostedSettings) {
+            openEmbeddedAiSettings = openHostedSettings;
+            mountAiUndoButton();
+        },
+    });
     if (aiClient) {
         mountAiUndoButton();
         aiIntegrationPanel = createAiIntegrationPanel({captureSource: captureAiSource, applyResult: applyAiResult,
             openSettings: showEditorSettings, client: aiClient});
+        if (embeddedWifiEnabled()) mountEmbeddedWifiAi(aiClient, hostedBetaAi);
     }
     getConnectButtons().forEach((element) => {
         element.addEventListener('click', async function(e) {
@@ -1625,6 +1680,10 @@ document.addEventListener('DOMContentLoaded', async (event) => {
                 loadEditor();
                 await workflow.showConnect(getDocState());
             }
+        }
+    } else if (embeddedWifiPreviewRequested()) {
+        if (await loadWorkflow(CONNTYPE.Web)) {
+            await workflow.showConnect(getDocState());
         }
     } else if (!localAi) {
         await checkConnected();
