@@ -73,9 +73,8 @@ function showBoard(board, chooseConnection) {
     workspace.hidden = true;
     toolbar.hidden = true;
     toolbar.classList.remove("embedded-wifi-opening");
-    login.textContent = "Once the board page opens, continue to the editor.";
+    login.textContent = "If Chrome asks for your board’s password, sign in, then continue to the editor.";
     open.hidden = false;
-    open.disabled = true;
     let editorRequested = false;
     let editorLoaded = false;
     let hasOpenedEditor = false;
@@ -97,6 +96,7 @@ function showBoard(board, chooseConnection) {
         frame.src = new URL("/cp/serial/", board).href;
         workspace.hidden = false;
         workspace.prepend(frame);
+        open.focus();
     };
 
     function stopWaitingForEditor() {
@@ -194,9 +194,6 @@ function showBoard(board, chooseConnection) {
             waitForEditor();
             editorLoaded = true;
             frame.contentWindow.postMessage(CHECK_EDITOR, board.origin);
-        } else {
-            open.disabled = false;
-            open.focus();
         }
     }, {signal: session.signal});
 
