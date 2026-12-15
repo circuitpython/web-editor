@@ -269,14 +269,16 @@ class FileTransferClient {
         return JSON.parse(response);
     }
 
-    static async getRedirectedHost(host) {
-        let versionResponse;
+    static async getVersionResponse(host, options) {
         try {
-            versionResponse = await fetch(`http://${host}/cp/version.json`, {mode: "cors"});
-        } catch (error) {
-            //console.error(`Host '${host}' not found.`);
+            return await fetch(`http://${host}/cp/version.json`, {...options, mode: "cors"});
+        } catch {
             throw new ProtocolError(`Host '${host}' not found.`);
         }
+    }
+
+    static async getRedirectedHost(host) {
+        const versionResponse = await FileTransferClient.getVersionResponse(host);
         return new URL("/", versionResponse.url).host;
     }
 }

@@ -1,4 +1,5 @@
 import {CONNECT_EMBEDDED_AI, connectEmbeddedAiEditor, serveEmbeddedAiEditor} from "./embedded-ai-editor.js";
+import {FileTransferClient} from "./web-file-transfer.js";
 
 const EDITOR_READY = "circuitpython:embedded-editor-ready";
 const CHECK_EDITOR = "circuitpython:check-embedded-editor";
@@ -6,6 +7,8 @@ const CHANGE_CONNECTION = "circuitpython:change-connection";
 const SHOW_EMBEDDED_AI = "circuitpython:show-embedded-ai";
 const OPEN_EMBEDDED_AI_SETTINGS = "circuitpython:open-embedded-ai-settings";
 const BETA_ORIGIN = "https://code-beta.circuitpython.org";
+const DEFAULT_BOARD_HOST = "circuitpython.local";
+const BOARD_LOOKUP_TIMEOUT_MS = 10000;
 const EDITOR_READY_TIMEOUT_MS = 8000;
 let embeddedAiHost = null;
 
@@ -13,7 +16,7 @@ function setEmbeddedAiHost(host) {
     embeddedAiHost = host;
 }
 
-function parseBoardAddress(value, allowGenericHost) {
+function parseBoardAddress(value) {
     let url;
     try {
         const address = value.trim();
@@ -25,13 +28,30 @@ function parseBoardAddress(value, allowGenericHost) {
             || !["/", "/code", "/code/"].includes(url.pathname)) return null;
 
     const host = url.hostname;
-    if (host.endsWith(".local") && (allowGenericHost || host !== "circuitpython.local")) return url;
+    if (host.endsWith(".local")) return url;
     if (!/^\d+\.\d+\.\d+\.\d+$/.test(host)) return null;
 
     const [first, second] = host.split(".").map(Number);
     const isPrivate = first === 10 || (first === 172 && second >= 16 && second <= 31)
         || (first === 192 && second === 168) || (first === 169 && second === 254);
     return isPrivate ? url : null;
+}
+
+async function resolveBoardAddress(board, signal) {
+    const response = await FileTransferClient.getVersionResponse(board.host, {
+        credentials: "omit",
+        redirect: "follow",
+        cache: "no-store",
+        targetAddressSpace: "local",
+        signal,
+    });
+    const url = new URL(response.url);
+    const resolved = parseBoardAddress(url.origin);
+    if (!response.ok || url.pathname !== "/cp/version.json" || url.username || url.password
+            || url.search || url.hash || !resolved || resolved.port !== board.port) {
+        throw new Error("The board returned an unexpected Web Workflow address.");
+    }
+    return resolved;
 }
 
 function showBoard(board, chooseConnection) {
@@ -241,25 +261,58 @@ function wireEmbeddedWifi(modal, closeConnectDialog, chooseConnection) {
     options.hidden = false;
     const form = modal.querySelector(".embedded-wifi-form");
     const input = form.elements.namedItem("board-address");
-    const error = form.querySelector(".embedded-wifi-error");
-    input.addEventListener("input", () => { error.textContent = ""; });
-    form.addEventListener("submit", event => {
+    const status = form.querySelector(".embedded-wifi-error");
+    const connect = form.querySelector('button[type="submit"]');
+    let lookup;
+
+    function cancelLookup() {
+        lookup?.abort();
+    }
+
+    input.addEventListener("input", () => {
+        cancelLookup();
+        status.textContent = "";
+    });
+    form.addEventListener("submit", async event => {
         event.preventDefault();
         const direct = event.submitter?.value === "board-page";
-        const address = direct && !input.value.trim() ? "circuitpython.local" : input.value;
-        const board = parseBoardAddress(address, direct);
+        const board = parseBoardAddress(input.value.trim() || DEFAULT_BOARD_HOST);
         if (!board) {
-            error.textContent = "Enter the board's private IP address or unique .local name.";
+            status.textContent = "Enter the board's private IP address or .local name.";
             input.focus();
             return;
         }
-        closeConnectDialog();
         if (direct) {
+            closeConnectDialog();
             window.location.href = new URL("/code/", board).href;
-        } else {
-            showBoard(board, chooseConnection);
+            return;
         }
+        if (lookup) return;
+
+        let address = board;
+        if (board.hostname === DEFAULT_BOARD_HOST) {
+            lookup = new AbortController();
+            const {signal} = lookup;
+            const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(BOARD_LOOKUP_TIMEOUT_MS)]);
+            connect.disabled = true;
+            status.textContent = "Looking for circuitpython.local…";
+            try {
+                address = await resolveBoardAddress(board, requestSignal);
+            } catch {
+                if (!signal.aborted && modal.isConnected) {
+                    status.textContent = "Couldn’t find circuitpython.local. Try the board’s IP address or unique .local name.";
+                }
+                return;
+            } finally {
+                lookup = undefined;
+                connect.disabled = false;
+            }
+            if (signal.aborted || !modal.isConnected) return;
+        }
+        closeConnectDialog();
+        showBoard(address, chooseConnection);
     });
+    return cancelLookup;
 }
 
 export {embeddedWifiEnabled, embeddedWifiPreviewRequested, setEmbeddedAiHost, wireEmbeddedFooter, wireEmbeddedWifi};

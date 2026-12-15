@@ -101,7 +101,7 @@ class WebWorkflow extends Workflow {
         const p = this.connectDialog.open();
         const modal = this.connectDialog.getModal();
         this._wireBackToChooser(modal);
-        wireEmbeddedWifi(modal, () => this.connectDialog.close(), this.chooseConnection);
+        const cancelBoardLookup = wireEmbeddedWifi(modal, () => this.connectDialog.close(), this.chooseConnection);
         const deviceLink = modal.querySelector("#device-link");
         deviceLink.addEventListener("click", (event) => {
             event.preventDefault();
@@ -112,7 +112,11 @@ class WebWorkflow extends Workflow {
             }
             switchDevice(new URL(clickedItem.href).host, documentState);
         });
-        return await p;
+        try {
+            return await p;
+        } finally {
+            cancelBoardLookup?.();
+        }
     }
 
     async parseParams() {
