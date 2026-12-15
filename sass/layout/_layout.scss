@@ -431,9 +431,15 @@
         background: #eee;
     }
 
-    .embedded-wifi-open[hidden] { display: none; }
+    .embedded-wifi-open[hidden],
+    .embedded-wifi-fallback[hidden],
     .embedded-wifi-toolbar[hidden] { display: none; }
-    .embedded-wifi-login { flex: 1 1 18rem; margin: 0; }
+
+    .embedded-wifi-login {
+        flex: 1 1 18rem;
+        margin: 0;
+        overflow-wrap: anywhere;
+    }
 
     .embedded-wifi-toolbar.embedded-wifi-opening {
         position: absolute;

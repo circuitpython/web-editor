@@ -61,6 +61,7 @@ function showBoard(board, chooseConnection) {
     const toolbar = dialog.querySelector(".embedded-wifi-toolbar");
     const login = dialog.querySelector(".embedded-wifi-login");
     const open = dialog.querySelector(".embedded-wifi-open");
+    const fallback = dialog.querySelector(".embedded-wifi-fallback");
     const change = dialog.querySelector(".embedded-wifi-change");
     const workspace = dialog.querySelector(".embedded-wifi-workspace");
     const frame = document.createElement("iframe");
@@ -75,6 +76,10 @@ function showBoard(board, chooseConnection) {
     toolbar.classList.remove("embedded-wifi-opening");
     login.textContent = "The editor opens when the board’s sign-in page finishes loading.";
     open.hidden = false;
+    fallback.hidden = false;
+    change.textContent = "Change";
+    change.setAttribute("aria-label", "Change connection");
+    let openingBoardPage = false;
     let editorRequested = false;
     let editorLoaded = false;
     let hasOpenedEditor = false;
@@ -115,8 +120,26 @@ function showBoard(board, chooseConnection) {
         return !hasOpenedEditor || window.confirm("Save any edits in the board editor before leaving. Close the board editor?");
     }
 
+    function finishOpeningBoardPage() {
+        openingBoardPage = false;
+        dialog.close();
+    }
+
     function openBoardPage() {
-        if (closeBoard(false)) window.location.assign(boardPage.href);
+        if (openingBoardPage || !confirmLeavingEditor()) return;
+        releaseBoard();
+        openingBoardPage = true;
+        toolbar.hidden = false;
+        toolbar.classList.add("embedded-wifi-opening");
+        workspace.hidden = true;
+        open.hidden = true;
+        fallback.hidden = true;
+        login.textContent = `Opening ${boardPage.href}…`;
+        change.textContent = "Cancel";
+        change.setAttribute("aria-label", "Cancel opening the board page");
+        change.focus();
+        window.addEventListener("pageshow", finishOpeningBoardPage, {once: true});
+        window.location.assign(boardPage.href);
     }
 
     function editorUnavailable() {
@@ -151,14 +174,19 @@ function showBoard(board, chooseConnection) {
     open.onclick = openEditor;
 
     function closeBoard(switchWorkflow) {
-        if (!confirmLeavingEditor()) return false;
+        if (openingBoardPage) {
+            window.stop();
+            window.removeEventListener("pageshow", finishOpeningBoardPage);
+            finishOpeningBoardPage();
+            return;
+        }
+        if (!confirmLeavingEditor()) return;
         releaseBoard();
         dialog.close();
         if (switchWorkflow) chooseConnection?.();
-        return true;
     }
     change.onclick = () => closeBoard(true);
-    dialog.querySelector(".embedded-wifi-fallback").onclick = openBoardPage;
+    fallback.onclick = openBoardPage;
     signIn.querySelector(".embedded-wifi-sign-in-change").onclick = change.onclick;
     dialog.oncancel = event => {
         event.preventDefault();
