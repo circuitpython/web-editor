@@ -1,4 +1,4 @@
-const CACHE_VERSION = "circuitpython-web-editor-v2";
+const CACHE_VERSION = "circuitpython-web-editor-v3";
 const APP_SHELL = [
     "/",
     "/index.html",
@@ -25,7 +25,7 @@ const APP_SHELL = [
 
 self.addEventListener("install", (event) => {
     event.waitUntil(
-        caches.open(CACHE_VERSION).then((cache) => cache.addAll(APP_SHELL)),
+        caches.open(CACHE_VERSION).then((cache) => cache.addAll(APP_SHELL.map(path => new Request(path, {cache: "reload"})))),
     );
 });
 

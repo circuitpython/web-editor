@@ -1,17 +1,17 @@
 import {mountAiPanel} from "../layout.js";
-import {isAiSaveFilename} from "./ai-integration-result.js";
+import {MAX_AI_SOURCE_BYTES, readAiEdit} from "./ai-integration-result.js";
 import {loadSetting, saveSetting} from "./utilities.js";
 
 // Local development helper. The server uses the provider keys saved in Settings.
-const MAX_SOURCE_BYTES = 64 * 1024;
 const PROVIDERS = {openai: "OpenAI", anthropic: "Claude"};
 const MODEL_FAMILIES = ["Claude Opus", "Claude Fable", "Claude Sonnet", "Claude Haiku", "Claude Mythos", "GPT"];
 const EFFORT_LABELS = {
     none: "None", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max",
 };
 
-export function createAiIntegrationPanel({captureSource, applyResult, openSettings, client}) {
+export function createAiIntegrationPanel({captureSource, applyResult, openSettings, client, mount = mountAiPanel, id = "ai-page"}) {
     const style = document.createElement("style");
+    style.id = "ai-integration-panel-styles";
     style.textContent = `
         .ai-integration-panel {
             --ai-integration-link-accent: #c7a4f3;
@@ -53,10 +53,10 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
             .ai-integration-panel textarea { height: 3.5rem; }
         }
     `;
-    document.head.append(style);
+    if (!document.getElementById(style.id)) document.head.append(style);
 
     const panel = document.createElement("section");
-    panel.id = "ai-page";
+    panel.id = id;
     panel.className = "ai-integration-panel";
     panel.hidden = true;
     panel.setAttribute("aria-label", "AI panel");
@@ -66,8 +66,8 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
             <textarea data-field="prompt" rows="3" aria-label="Describe a code change"
                 placeholder="Describe a code change…"></textarea>
             <div class="ai-integration-controls">
-                <select class="ai-integration-choice" id="ai-integration-model" data-field="model" aria-label="Model" hidden></select>
-                <select class="ai-integration-choice" id="ai-integration-effort" data-field="effort" aria-label="Effort" hidden></select>
+                <select class="ai-integration-choice" data-field="model" aria-label="Model" hidden></select>
+                <select class="ai-integration-choice" data-field="effort" aria-label="Effort" hidden></select>
                 <button class="purple-button" data-action="primary" type="button">
                     <i class="fa-solid" data-field="action-icon" aria-hidden="true" hidden></i>
                     <span data-field="action-label">Apply</span>
@@ -81,6 +81,8 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
     const promptInput = field("prompt");
     const modelInput = field("model");
     const effortInput = field("effort");
+    modelInput.id = id === "ai-page" ? "ai-integration-model" : `${id}-model`;
+    effortInput.id = id === "ai-page" ? "ai-integration-effort" : `${id}-effort`;
     const primaryAction = panel.querySelector('[data-action="primary"]');
     const actionIcon = field("action-icon");
     const actionLabel = field("action-label");
@@ -273,17 +275,6 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
             return;
         }
         cancelPending();
-        let captured;
-        try {
-            captured = captureSource();
-            if (typeof captured?.source !== "string") throw new Error("Open a Python tab before generating a suggestion.");
-            if (new TextEncoder().encode(captured.source).byteLength > MAX_SOURCE_BYTES) {
-                throw new Error("This prototype accepts Python files up to 64 KiB in UTF-8.");
-            }
-        } catch (error) {
-            status(String(error.message || "Could not read the current Python tab."));
-            return;
-        }
         const ticket = generation;
         const requestController = new AbortController();
         controller = requestController;
@@ -293,18 +284,16 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
         status(`Working with ${model.label}…`);
         render();
         try {
+            const captured = await captureSource(requestController.signal);
+            if (ticket !== generation || requestController.signal.aborted) return;
+            if (typeof captured?.source !== "string") throw new Error("Open a Python tab before generating a suggestion.");
+            if (new TextEncoder().encode(captured.source).byteLength > MAX_AI_SOURCE_BYTES) {
+                throw new Error("This prototype accepts Python files up to 64 KiB in UTF-8.");
+            }
             const result = await client.generate({provider: model.provider, model: model.id, effort, prompt,
                 source: captured.source}, requestController.signal);
             if (ticket !== generation || requestController.signal.aborted) return;
-            const {source, format = false, saveAs = null} = result ?? {};
-            if ((source !== null && typeof source !== "string") || typeof format !== "boolean"
-                    || (saveAs !== null && !isAiSaveFilename(saveAs))) {
-                throw new Error("The provider returned an invalid edit or editor command.");
-            }
-            if (source !== null && new TextEncoder().encode(source).byteLength > MAX_SOURCE_BYTES) {
-                throw new Error("The provider returned more than 64 KiB of Python code.");
-            }
-            const message = await applyResult(captured.snapshot, {source, format, saveAs}, requestController.signal);
+            const message = await applyResult(captured.snapshot, readAiEdit(result), requestController.signal);
             if (ticket === generation && !requestController.signal.aborted) status(message);
         } catch (error) {
             if (ticket === generation && !requestController.signal.aborted) {
@@ -346,6 +335,6 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
     });
     window.addEventListener("pagehide", closeSession);
     render();
-    mountAiPanel(panel, refreshSettings);
-    return {refreshSettings};
+    mount(panel, refreshSettings);
+    return {refreshSettings, closeSession};
 }

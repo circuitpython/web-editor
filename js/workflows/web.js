@@ -6,6 +6,7 @@ import {CONNTYPE, CONNSTATE} from '../constants.js';
 import {FileTransferClient} from '../common/web-file-transfer.js';
 import {Workflow} from './workflow.js';
 import {GenericModal, DiscoveryModal} from '../common/dialogs.js';
+import {wireEmbeddedWifi} from '../common/embedded-wifi.js';
 import {isTestHost, isMdns, isIp, getUrlParam, switchDevice, sleep, timeout} from '../common/utilities.js';
 
 const CONNECT_TIMEOUT_MS = 30000;
@@ -100,6 +101,7 @@ class WebWorkflow extends Workflow {
         const p = this.connectDialog.open();
         const modal = this.connectDialog.getModal();
         this._wireBackToChooser(modal);
+        wireEmbeddedWifi(modal, () => this.connectDialog.close(), this.chooseConnection);
         const deviceLink = modal.querySelector("#device-link");
         deviceLink.addEventListener("click", (event) => {
             event.preventDefault();
