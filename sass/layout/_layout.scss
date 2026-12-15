@@ -788,6 +788,7 @@
     }
 
     &.no-overlay {
+        position: fixed;
         background-color: transparent;
     }
 }

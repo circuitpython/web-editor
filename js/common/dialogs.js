@@ -12,9 +12,15 @@ const modalLayers = [];
 let scrollBeforeModal = 0;
 let overflowBeforeModal = '';
 
+function closeSingleModal() {
+    if (modalLayers.length === 1) {
+        modalLayers[0].owner.close();
+    }
+}
+
 function closeTopModal() {
     const top = modalLayers.at(-1);
-    if (top && (modalLayers.length === 1 || top.modal.classList.contains('closable'))) {
+    if (modalLayers.length > 1 && top.modal.classList.contains('closable')) {
         top.owner.close();
     }
 }
@@ -23,6 +29,7 @@ function updateModalLayers() {
     for (const [index, {modal}] of modalLayers.entries()) {
         modal.style.zIndex = BLACKOUT_ZINDEX + 3 + index * 2;
     }
+    // Cover the lower dialogs so an outside click can dismiss only the top one.
     const clickBlock = document.querySelector(SELECTOR_CLICKBLOCK);
     if (clickBlock) {
         clickBlock.classList.toggle('is-blacked-out', modalLayers.length > 1);
@@ -117,7 +124,7 @@ class GenericModal {
                 bodyBlackout.classList.add('is-blacked-out');
                 bodyBlackout.style.zIndex = BLACKOUT_ZINDEX;
                 bodyBlackout.style.top = `${scrollBeforeModal}px`;
-                bodyBlackout.addEventListener('click', closeTopModal);
+                bodyBlackout.addEventListener('click', closeSingleModal);
             }
             document.querySelector(SELECTOR_CLICKBLOCK)?.addEventListener('click', closeTopModal);
             document.body.style.overflow = 'hidden';
@@ -146,7 +153,7 @@ class GenericModal {
             const bodyBlackout = document.querySelector(SELECTOR_BLACKOUT);
             if (bodyBlackout) {
                 bodyBlackout.classList.remove('is-blacked-out');
-                bodyBlackout.removeEventListener('click', closeTopModal);
+                bodyBlackout.removeEventListener('click', closeSingleModal);
             }
             document.querySelector(SELECTOR_CLICKBLOCK)?.removeEventListener('click', closeTopModal);
             document.body.style.overflow = overflowBeforeModal;
