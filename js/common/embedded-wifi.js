@@ -73,7 +73,7 @@ function showBoard(board, chooseConnection) {
     workspace.hidden = true;
     toolbar.hidden = true;
     toolbar.classList.remove("embedded-wifi-opening");
-    login.textContent = "If Chrome asks for your board’s password, sign in, then continue to the editor.";
+    login.textContent = "The editor opens when the board’s sign-in page finishes loading.";
     open.hidden = false;
     let editorRequested = false;
     let editorLoaded = false;
@@ -136,7 +136,8 @@ function showBoard(board, chooseConnection) {
         editorReadyTimer ??= setTimeout(editorUnavailable, EDITOR_READY_TIMEOUT_MS);
     }
 
-    open.onclick = () => {
+    function openEditor() {
+        if (editorRequested || !frame.isConnected) return;
         editorRequested = true;
         open.hidden = true;
         waitForEditor();
@@ -146,7 +147,8 @@ function showBoard(board, chooseConnection) {
         editorUrl.hash = new URLSearchParams({"embedded-parent": location.origin}).toString();
         frame.src = editorUrl.href;
         change.focus();
-    };
+    }
+    open.onclick = openEditor;
 
     function closeBoard(switchWorkflow) {
         if (!confirmLeavingEditor()) return false;
@@ -189,12 +191,14 @@ function showBoard(board, chooseConnection) {
         }
     }, {signal: session.signal});
     frame.addEventListener("load", () => {
-        if (editorRequested) {
-            closeAiEditor();
-            waitForEditor();
-            editorLoaded = true;
-            frame.contentWindow.postMessage(CHECK_EDITOR, board.origin);
+        if (!editorRequested) {
+            openEditor();
+            return;
         }
+        closeAiEditor();
+        waitForEditor();
+        editorLoaded = true;
+        frame.contentWindow.postMessage(CHECK_EDITOR, board.origin);
     }, {signal: session.signal});
 
     dialog.showModal();
