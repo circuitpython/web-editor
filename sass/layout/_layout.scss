@@ -833,6 +833,16 @@
         .buttons {
             flex: 0 0 auto;
         }
+
+        &[data-popup-modal="input"] {
+            max-height: calc(100vh - 16px);
+            overflow-y: auto;
+
+            #message {
+                flex: none;
+                overflow: visible;
+            }
+        }
     }
 
     // The message dialog often shows multi-section explanatory prose
