@@ -150,6 +150,7 @@ function showBoard(board, chooseConnection, aliasBoard) {
     let editorRequested = false;
     let editorLoaded = false;
     let hasOpenedEditor = false;
+    let waitingForEditor = false;
     let editorReadyTimer;
     let aiEditor = null;
 
@@ -195,21 +196,21 @@ function showBoard(board, chooseConnection, aliasBoard) {
         if (closeBoard(false)) window.location.assign(boardPage.href);
     }
 
-    function editorUnavailable() {
+    function showStartupStatus(message) {
         stopWaitingForEditor();
-        if (hasOpenedEditor) {
-            login.textContent = "The embedded editor couldn’t reopen.";
-        } else {
-            openBoardPage();
-        }
+        if (dialog.open && !session.signal.aborted) login.textContent = message;
     }
 
     function waitForEditor() {
+        if (waitingForEditor) return;
+        waitingForEditor = true;
         toolbar.hidden = false;
         toolbar.classList.add("embedded-wifi-opening");
         frame.style.visibility = "hidden";
         login.textContent = "Opening the board editor…";
-        editorReadyTimer ??= setTimeout(editorUnavailable, EDITOR_READY_TIMEOUT_MS);
+        editorReadyTimer = setTimeout(() => {
+            showStartupStatus("Still waiting for the board editor. Choose Change to try again, or open the board’s own page.");
+        }, EDITOR_READY_TIMEOUT_MS);
     }
 
     function openEditor() {
@@ -256,10 +257,11 @@ function showBoard(board, chooseConnection, aliasBoard) {
         if (event.data === EDITOR_READY || event.data?.type === EDITOR_READY) {
             if (!editorLoaded) return;
             if (embeddedAiHost && !event.data?.supportsHostedAi) {
-                editorUnavailable();
+                showStartupStatus("This board editor needs a newer Code Editor build for hosted AI. You can change the connection or open the board’s own page.");
                 return;
             }
             stopWaitingForEditor();
+            waitingForEditor = false;
             if (!hasOpenedEditor) rememberAliasBoard(aliasBoard);
             hasOpenedEditor = true;
             toolbar.hidden = true;
