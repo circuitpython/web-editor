@@ -1,12 +1,27 @@
-import {MAX_AI_SOURCE_BYTES, readAiEdit} from "./ai-integration-result.js";
+import {MAX_AI_SOURCE_BYTES, readAiEdit, readAiFiles, readAiWorkspaceEdit} from "./ai-integration-result.js";
 
 export const CONNECT_EMBEDDED_AI = "circuitpython:connect-embedded-ai";
 
-// Each port belongs to one board document. It carries source and edits only.
-export function connectEmbeddedAiEditor(port) {
+// Each port belongs to one board document. Provider requests stay in the hosted page.
+export function connectEmbeddedAiEditor(port, {onPanelBounds} = {}) {
     let closed = false;
     const pending = new Map();
-    port.onmessage = ({data}) => pending.get(data?.id)?.(data);
+    port.onmessage = ({data}) => {
+        if (closed) return;
+        if (data?.type !== "panel-bounds") {
+            pending.get(data?.id)?.(data);
+            return;
+        }
+        const {bounds} = data;
+        if (bounds === null) {
+            onPanelBounds?.(null);
+            return;
+        }
+        const {left, top, width, height} = bounds ?? {};
+        if ([left, top, width, height].every(Number.isFinite) && width > 0 && height > 0) {
+            onPanelBounds?.({left, top, width, height});
+        }
+    };
 
     function request(type, body, signal) {
         signal.throwIfAborted();
@@ -31,8 +46,8 @@ export function connectEmbeddedAiEditor(port) {
     }
 
     return {
-        capture(signal) {
-            return request("capture", {}, AbortSignal.any([signal, AbortSignal.timeout(5000)]));
+        capture(signal, includeOpenTabs = false) {
+            return request("capture", {includeOpenTabs}, AbortSignal.any([signal, AbortSignal.timeout(5000)]));
         },
         apply(snapshot, edit, signal) {
             return request("apply", {snapshot, edit}, signal);
@@ -47,13 +62,17 @@ export function connectEmbeddedAiEditor(port) {
     };
 }
 
-export function serveEmbeddedAiEditor(port, {captureSource, applyResult}) {
+export function serveEmbeddedAiEditor(port, {captureSource, applyResult}, {onClose} = {}) {
     let captured = null;
     let applying = null;
+    let closed = false;
 
     function close() {
+        if (closed) return;
+        closed = true;
         captured = null;
         applying?.controller.abort();
+        onClose?.();
         port.close();
     }
 
@@ -72,23 +91,32 @@ export function serveEmbeddedAiEditor(port, {captureSource, applyResult}) {
 
         try {
             if (type === "capture") {
-                const {source, snapshot} = captureSource();
-                if (new TextEncoder().encode(source).byteLength > MAX_AI_SOURCE_BYTES) {
-                    throw new Error("AI accepts Python files up to 64 KiB in UTF-8.");
+                const includeOpenTabs = data.includeOpenTabs === true;
+                const {source, files, snapshot} = captureSource(includeOpenTabs);
+                let input;
+                if (includeOpenTabs) {
+                    input = {files: readAiFiles(files)};
+                } else {
+                    if (typeof source !== "string") throw new Error("Open a Python tab before generating a suggestion.");
+                    if (new TextEncoder().encode(source).byteLength > MAX_AI_SOURCE_BYTES) {
+                        throw new Error("AI accepts Python files up to 64 KiB in UTF-8.");
+                    }
+                    input = {source};
                 }
-                captured = {id, snapshot};
-                port.postMessage({id, value: {source, snapshot: id}});
+                captured = {id, snapshot, files: input.files};
+                port.postMessage({id, value: {...input, snapshot: id}});
             } else if (type === "apply") {
                 if (!captured || captured.id !== data.snapshot) {
                     throw new Error("The board editor changed. Select Apply again to use the current code.");
                 }
-                const {snapshot} = captured;
+                const {snapshot, files} = captured;
                 captured = null;
                 applying?.controller.abort();
                 const edit = {id, controller: new AbortController()};
                 applying = edit;
                 try {
-                    const value = await applyResult(snapshot, readAiEdit(data.edit), edit.controller.signal);
+                    const result = files ? readAiWorkspaceEdit(data.edit, files) : readAiEdit(data.edit);
+                    const value = await applyResult(snapshot, result, edit.controller.signal);
                     if (!edit.controller.signal.aborted) port.postMessage({id, value});
                 } finally {
                     if (applying === edit) applying = null;

@@ -361,7 +361,7 @@ function restoreEditorScrollPosition(tab) {
 
 function getTabLabel(tab) {
     if (!tab.path) {
-        return "New Document";
+        return tab.id === "1" ? "New Document" : `New Document ${tab.id}`;
     }
     return tab.path.split("/").pop() || tab.path;
 }
@@ -377,7 +377,7 @@ function renderEditorTabs() {
         tabButton.setAttribute("role", "tab");
         tabButton.setAttribute("aria-selected", tab.id === activeEditorTabId ? "true" : "false");
         tabButton.tabIndex = tab.id === activeEditorTabId ? 0 : -1;
-        tabButton.title = tab.path || "New Document";
+        tabButton.title = tab.path || getTabLabel(tab);
         tabButton.dataset.tabId = tab.id;
         tabButton.classList.toggle("active", tab.id === activeEditorTabId);
         tabButton.classList.toggle("unsaved", isTabDirty(tab));
@@ -439,7 +439,7 @@ function renderEditorTabSelect() {
     const options = editorTabs.map((tab) => {
         const option = document.createElement("option");
         option.value = tab.id;
-        option.textContent = `${isTabDirty(tab) ? "* " : ""}${tab.path || "New Document"}`;
+        option.textContent = `${isTabDirty(tab) ? "* " : ""}${tab.path || getTabLabel(tab)}`;
         return option;
     });
 
@@ -1524,8 +1524,30 @@ function applySettings() {
 
 }
 
-function captureAiSource() {
+function editorStateForTab(tab) {
+    return tab.id === activeEditorTabId ? editor.state : tab.editorState;
+}
+
+function captureOpenPythonTabs(activeTab) {
+    const tabs = editorTabs.filter(tab => isPythonFilePath(tab.path));
+    if (!tabs.length) throw new Error("Open a Python file or start a new document first.");
+    const activeIndex = tabs.indexOf(activeTab);
+    if (activeIndex > 0) tabs.unshift(...tabs.splice(activeIndex, 1));
+
+    const targets = new Map();
+    const files = tabs.map((tab, index) => {
+        const id = String(index + 1);
+        const {doc} = editorStateForTab(tab);
+        targets.set(id, {tab, path: tab.path, doc});
+        return {id, path: tab.path ?? getTabLabel(tab), source: doc.toString()};
+    });
+    const board = workflow?.connectionStatus() ? {workflow, fileHelper: workflow.fileHelper} : null;
+    return {files, snapshot: {targets, selection: workflowSelection, board}};
+}
+
+function captureAiSource(includeOpenTabs = false) {
     const tab = getActiveTab();
+    if (includeOpenTabs) return captureOpenPythonTabs(tab);
     if (!tab || !isPythonFilePath(tab.path)) {
         throw new Error("Open a Python file or start a new document first.");
     }
@@ -1533,37 +1555,88 @@ function captureAiSource() {
     return {source: doc.toString(), snapshot: {tab, path: tab.path, doc}};
 }
 
-function captureEmbeddedAiSource() {
+function captureEmbeddedAiSource(includeOpenTabs = false) {
     if (workflow?.type !== CONNTYPE.Web || !workflow.connectionStatus()) {
         throw new Error("Connect to the Wi-Fi board before using AI.");
     }
-    const captured = captureAiSource();
+    const captured = captureAiSource(includeOpenTabs);
     captured.snapshot.board = {workflow, fileHelper: workflow.fileHelper};
     return captured;
 }
 
-function verifyAiTarget(snapshot, signal) {
+function verifyAiBoard(snapshot, signal) {
     signal.throwIfAborted();
     if (snapshot.board && (workflow !== snapshot.board.workflow
             || workflow.fileHelper !== snapshot.board.fileHelper || !workflow.connectionStatus())) {
         throw new Error("The board connection changed while the AI was working.");
     }
+}
+
+function verifyAiTarget(snapshot, signal) {
+    verifyAiBoard(snapshot, signal);
     if (getActiveTab() !== snapshot.tab || snapshot.tab.path !== snapshot.path || editor.state.doc !== snapshot.doc) {
         throw new Error("The editor changed while the AI was working. Select Apply again to use the current code.");
     }
 }
 
-function applyAiSource(snapshot, source) {
-    const replacement = editor.state.toText(source);
-    if (replacement.eq(snapshot.doc)) return false;
-    editor.dispatch({
-        changes: {from: 0, to: snapshot.doc.length, insert: replacement},
+function aiReplacement(state, source) {
+    const replacement = state.toText(source);
+    if (replacement.eq(state.doc)) return null;
+    return state.update({
+        changes: {from: 0, to: state.doc.length, insert: replacement},
         annotations: isolateHistory.of("full"),
     });
-    tabsWithAiUndo.add(snapshot.tab);
-    updateAiUndoButton();
+}
+
+function applyAiReplacement(tab, transaction) {
+    // An empty replacement still needs to be saved to the device.
+    const dirtyPosition = transaction.newDoc.length === 0 ? -1 : 0;
+    if (tab.id === activeEditorTabId) {
+        editor.dispatch(transaction);
+        unchanged = dirtyPosition;
+    }
+    tab.editorState = transaction.state;
+    tab.unchanged = dirtyPosition;
+    tabsWithAiUndo.add(tab);
+}
+
+function showAiEdits() {
+    renderEditorTabs();
     if (!document.getElementById("editor-page").classList.contains("active")) showEditor();
+}
+
+function applyAiSource(snapshot, source) {
+    const transaction = aiReplacement(editor.state, source);
+    if (!transaction) return false;
+    applyAiReplacement(snapshot.tab, transaction);
+    showAiEdits();
     return true;
+}
+
+function applyAiWorkspace(snapshot, edits, signal) {
+    verifyAiBoard(snapshot, signal);
+    if (snapshot.selection !== workflowSelection || (!snapshot.board && workflow?.connectionStatus())) {
+        throw new Error("The board connection changed while the AI was working.");
+    }
+    for (const {tab, path, doc} of snapshot.targets.values()) {
+        if (!editorTabs.includes(tab) || tab.path !== path || editorStateForTab(tab).doc !== doc) {
+            throw new Error("An open Python tab changed while the AI was working. Select Apply again to use the current code.");
+        }
+    }
+
+    // Build every transaction before changing any tab so a stale or invalid batch cannot partially apply.
+    const changes = edits.flatMap(({id, source}) => {
+        const {tab} = snapshot.targets.get(id);
+        const transaction = aiReplacement(editorStateForTab(tab), source);
+        return transaction ? [{tab, transaction}] : [];
+    });
+    if (!changes.length) return "The AI returned no changes to the open Python tabs.";
+    for (const {tab, transaction} of changes) applyAiReplacement(tab, transaction);
+    showAiEdits();
+    const names = changes.map(({tab}) => getTabLabel(tab));
+    const coverage = changes.length < snapshot.targets.size
+        ? ` (${changes.length} of ${snapshot.targets.size} shared tabs)` : "";
+    return `Updated ${names.join(", ")} in the editor${coverage}.`;
 }
 
 async function saveAiFileAs(snapshot, suggestedFilename, signal) {
@@ -1584,7 +1657,9 @@ async function saveAiFileAs(snapshot, suggestedFilename, signal) {
     });
 }
 
-async function applyAiResult(snapshot, {source, format, saveAs}, signal) {
+async function applyAiResult(snapshot, result, signal) {
+    if (snapshot.targets) return applyAiWorkspace(snapshot, result.edits, signal);
+    let {source, format, saveAs} = result;
     verifyAiTarget(snapshot, signal);
     if (format) {
         try {
@@ -1640,8 +1715,10 @@ document.addEventListener('DOMContentLoaded', async (event) => {
     });
     if (aiClient) {
         mountAiUndoButton();
-        aiIntegrationPanel = createAiIntegrationPanel({captureSource: captureAiSource, applyResult: applyAiResult,
-            openSettings: showEditorSettings, client: aiClient});
+        aiIntegrationPanel = createAiIntegrationPanel({
+            captureSource: (_signal, includeOpenTabs) => captureAiSource(includeOpenTabs),
+            applyResult: applyAiResult, openSettings: showEditorSettings, client: aiClient,
+        });
         if (embeddedWifiEnabled()) mountEmbeddedWifiAi(aiClient, hostedBetaAi);
     }
     getConnectButtons().forEach((element) => {
