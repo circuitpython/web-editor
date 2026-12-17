@@ -8,8 +8,11 @@ const SHOW_EMBEDDED_AI = "circuitpython:show-embedded-ai";
 const OPEN_EMBEDDED_AI_SETTINGS = "circuitpython:open-embedded-ai-settings";
 const BETA_ORIGIN = "https://code-beta.circuitpython.org";
 const DEFAULT_BOARD_HOST = "circuitpython.local";
-const BOARD_LOOKUP_TIMEOUT_MS = 10000;
+const LAST_ALIAS_BOARD_KEY = "web-workflow-last-alias-board";
+const BOARD_LOOKUP_TIMEOUT_MS = 20000;
+const BOARD_RECOVERY_TIMEOUT_MS = 5000;
 const EDITOR_READY_TIMEOUT_MS = 8000;
+let canRecoverAliasBoard = performance.getEntriesByType("navigation")[0]?.type === "reload";
 let embeddedAiHost = null;
 
 function setEmbeddedAiHost(host) {
@@ -27,20 +30,58 @@ function parseBoardAddress(value) {
     if (url.protocol !== "http:" || url.username || url.password || url.search || url.hash
             || !["/", "/code", "/code/"].includes(url.pathname)) return null;
 
-    const host = url.hostname;
-    if (host.endsWith(".local")) return url;
-    if (!/^\d+\.\d+\.\d+\.\d+$/.test(host)) return null;
+    return url.hostname.endsWith(".local") || isPrivateBoardIp(url.hostname) ? url : null;
+}
 
+function isPrivateBoardIp(host) {
+    if (typeof host !== "string" || !/^\d+\.\d+\.\d+\.\d+$/.test(host)) return false;
     const [first, second] = host.split(".").map(Number);
-    const isPrivate = first === 10 || (first === 172 && second >= 16 && second <= 31)
+    return first === 10 || (first === 172 && second >= 16 && second <= 31)
         || (first === 192 && second === 168) || (first === 169 && second === 254);
-    return isPrivate ? url : null;
+}
+
+function boardUid(version) {
+    const uid = version?.UID ?? version?.uid;
+    return typeof uid === "string" && uid.length ? uid.toLowerCase() : null;
+}
+
+function aliasBoardRecord(alias, version) {
+    const uid = boardUid(version);
+    if (!uid || !isPrivateBoardIp(version.ip)) return null;
+    const address = parseBoardAddress(`http://${version.ip}${alias.port ? ":" + alias.port : ""}`);
+    return address ? {alias: alias.origin, origin: address.origin, uid} : null;
+}
+
+function rememberAliasBoard(record) {
+    canRecoverAliasBoard = false;
+    try {
+        if (record) sessionStorage.setItem(LAST_ALIAS_BOARD_KEY, JSON.stringify(record));
+        else sessionStorage.removeItem(LAST_ALIAS_BOARD_KEY);
+    } catch {
+        // Storage may be unavailable in some browsing modes.
+    }
+}
+
+function previousAliasBoard(alias) {
+    if (!canRecoverAliasBoard) return null;
+    try {
+        const record = JSON.parse(sessionStorage.getItem(LAST_ALIAS_BOARD_KEY));
+        if (record?.alias === alias.origin && typeof record.uid === "string") {
+            const address = parseBoardAddress(record.origin);
+            if (address?.protocol === "http:" && address.port === alias.port && isPrivateBoardIp(address.hostname)) {
+                return {address, record};
+            }
+        }
+    } catch {
+        // An unavailable or invalid record leaves normal discovery in charge.
+    }
+    return null;
 }
 
 async function resolveBoardAddress(board, signal) {
     const response = await FileTransferClient.getVersionResponse(board.host, {
         credentials: "omit",
-        redirect: "follow",
+        redirect: board.hostname === DEFAULT_BOARD_HOST ? "follow" : "error",
         cache: "no-store",
         targetAddressSpace: "local",
         signal,
@@ -51,10 +92,41 @@ async function resolveBoardAddress(board, signal) {
             || url.search || url.hash || !resolved || resolved.port !== board.port) {
         throw new Error("The board returned an unexpected Web Workflow address.");
     }
-    return resolved;
+    return {address: resolved, version: await response.json()};
 }
 
-function showBoard(board, chooseConnection) {
+async function recoverAliasBoard(previous, signal) {
+    try {
+        const lookup = AbortSignal.any([signal, AbortSignal.timeout(BOARD_RECOVERY_TIMEOUT_MS)]);
+        const {address, version} = await resolveBoardAddress(previous.address, lookup);
+        if (boardUid(version) === previous.record.uid) return {address, aliasBoard: previous.record};
+    } catch {
+        signal.throwIfAborted();
+    }
+    return null;
+}
+
+async function resolveBoardAlias(alias, signal, showStatus) {
+    try {
+        // The redirect from circuitpython.local can require two separate mDNS lookups.
+        const lookupSignal = AbortSignal.any([signal, AbortSignal.timeout(BOARD_LOOKUP_TIMEOUT_MS)]);
+        const {address, version} = await resolveBoardAddress(alias, lookupSignal);
+        return {address, aliasBoard: aliasBoardRecord(alias, version)};
+    } catch {
+        signal.throwIfAborted();
+    }
+
+    const previous = previousAliasBoard(alias);
+    if (!previous) {
+        throw new Error("Couldn’t find circuitpython.local. Try the board’s unique .local name or IP address.");
+    }
+    showStatus("Reconnecting to the previous board…");
+    const recovered = await recoverAliasBoard(previous, signal);
+    if (recovered) return recovered;
+    throw new Error("Couldn’t find circuitpython.local or verify the previous board at its saved address. Check the board’s Web Workflow connection, then try again.");
+}
+
+function showBoard(board, chooseConnection, aliasBoard) {
     const boardPage = new URL("/code/", board);
     const dialog = document.getElementById("embedded-wifi");
     const signIn = dialog.querySelector(".embedded-wifi-sign-in");
@@ -104,10 +176,14 @@ function showBoard(board, chooseConnection) {
         editorReadyTimer = undefined;
     }
 
-    function releaseBoard() {
+    function cancelBoardSession() {
         stopWaitingForEditor();
         closeAiEditor();
         session.abort();
+    }
+
+    function releaseBoard() {
+        cancelBoardSession();
         frame.remove();
     }
 
@@ -164,6 +240,17 @@ function showBoard(board, chooseConnection) {
         event.preventDefault();
         closeBoard(false);
     };
+    dialog.addEventListener("close", releaseBoard, {once: true, signal: session.signal});
+    window.addEventListener("pagehide", event => {
+        // Leave the frame in place while the browser delivers its own pagehide.
+        cancelBoardSession();
+        if (event.persisted) {
+            window.addEventListener("pageshow", () => {
+                frame.remove();
+                dialog.close();
+            }, {once: true});
+        }
+    }, {once: true, signal: session.signal});
     window.addEventListener("message", event => {
         if (!editorRequested || event.origin !== board.origin || event.source !== frame.contentWindow) return;
         if (event.data === EDITOR_READY || event.data?.type === EDITOR_READY) {
@@ -173,6 +260,7 @@ function showBoard(board, chooseConnection) {
                 return;
             }
             stopWaitingForEditor();
+            if (!hasOpenedEditor) rememberAliasBoard(aliasBoard);
             hasOpenedEditor = true;
             toolbar.hidden = true;
             frame.style.visibility = "";
@@ -291,18 +379,18 @@ function wireEmbeddedWifi(modal, closeConnectDialog, chooseConnection) {
         if (lookup) return;
 
         let address = board;
+        let aliasBoard;
         if (board.hostname === DEFAULT_BOARD_HOST) {
             lookup = new AbortController();
             const {signal} = lookup;
-            const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(BOARD_LOOKUP_TIMEOUT_MS)]);
             connect.disabled = true;
             status.textContent = "Looking for circuitpython.local…";
             try {
-                address = await resolveBoardAddress(board, requestSignal);
-            } catch {
-                if (!signal.aborted && modal.isConnected) {
-                    status.textContent = "Couldn’t find circuitpython.local. Try the board’s IP address or unique .local name.";
-                }
+                const resolved = await resolveBoardAlias(board, signal, message => { status.textContent = message; });
+                address = resolved.address;
+                aliasBoard = resolved.aliasBoard;
+            } catch (error) {
+                if (!signal.aborted && modal.isConnected) status.textContent = error.message;
                 return;
             } finally {
                 lookup = undefined;
@@ -311,9 +399,13 @@ function wireEmbeddedWifi(modal, closeConnectDialog, chooseConnection) {
             if (signal.aborted || !modal.isConnected) return;
         }
         closeConnectDialog();
-        showBoard(address, chooseConnection);
+        showBoard(address, chooseConnection, aliasBoard);
     });
-    return cancelLookup;
+    window.addEventListener("pagehide", cancelLookup, {once: true});
+    return () => {
+        window.removeEventListener("pagehide", cancelLookup);
+        cancelLookup();
+    };
 }
 
 export {embeddedWifiEnabled, embeddedWifiPreviewRequested, setEmbeddedAiHost, wireEmbeddedFooter, wireEmbeddedWifi};

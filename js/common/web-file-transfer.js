@@ -39,9 +39,9 @@ class FileTransferClient {
         return await this._readFile(path, raw, '/fs');
     }
 
-    async _readFile(path, raw, rootDir) {
+    async _readFile(path, raw, rootDir, signal) {
         await this._checkConnection();
-        const response = await this._fetch(`${rootDir}${path}`);
+        const response = await this._fetch(`${rootDir}${path}`, {signal});
 
         if (response.ok) {
             return raw ? await response.blob() : await response.text();
@@ -251,8 +251,8 @@ class FileTransferClient {
         return response.ok;
     }
 
-    async versionInfo() {
-        let response = await this._readFile('/version.json', false, '/cp');
+    async versionInfo(signal) {
+        let response = await this._readFile('/version.json', false, '/cp', signal);
         if (!response) {
             return null;
         }

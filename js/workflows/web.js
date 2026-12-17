@@ -23,9 +23,13 @@ class WebWorkflow extends Workflow {
         this.connectDialog = new GenericModal("web-connect");
         this.deviceDiscoveryDialog = new DiscoveryModal("device-discovery");
         this.connIntervalId = null;
+        this.pingController = null;
         this.type = CONNTYPE.Web;
         this.buttonStates = [];
         this.buttons = {};
+        window.addEventListener("pagehide", () => {
+            if (this.websocket) void this.onDisconnected(null, false);
+        });
     }
 
     // This is called when a user clicks the main disconnect button
@@ -68,14 +72,18 @@ class WebWorkflow extends Workflow {
     }
 
     async onConnected(e) {
+        const socket = this.websocket;
         this.debugLog("connected");
         await super.onConnected(e);
+        if (this.websocket !== socket) return;
         // Periodic ping so we notice silent network drops (issue #373).
         // _checkConnection() calls onDisconnected(null, false) when a ping
         // times out, which flips the UI back to "Connect".
         if (this.connIntervalId) {
             clearInterval(this.connIntervalId);
         }
+        this.pingController?.abort();
+        this.pingController = new AbortController();
         this.connIntervalId = setInterval(this._checkConnection.bind(this), PING_INTERVAL_MS);
     }
 
@@ -85,10 +93,13 @@ class WebWorkflow extends Workflow {
             this.connIntervalId = null;
         }
 
+        this.pingController?.abort();
+        this.pingController = null;
+
         if (this.websocket) {
             if (!reconnect) {
-                // Prevent this function from called again when WebSocket is closed
-                this.websocket.onclose = () => {};
+                // A closing socket must not start another connection on the old page.
+                this.websocket.onopen = this.websocket.onclose = this.websocket.onerror = this.websocket.onmessage = null;
                 this.websocket.close();
             }
             this.websocket = null;
@@ -220,9 +231,9 @@ class WebWorkflow extends Workflow {
         return true;
     }
 
-    async activeConnection() {
+    async activeConnection(signal) {
         try {
-            let version = await this.fileHelper.versionInfo();
+            let version = await this.fileHelper.versionInfo(signal);
             if (!version) {
                 return false;
             }
@@ -238,13 +249,16 @@ class WebWorkflow extends Workflow {
     }
 
     async _checkConnection() {
+        const signal = this.pingController?.signal;
+        if (!signal) return;
         try {
             await timeout(
                 async () => {
-                    await this.activeConnection();
+                    await this.activeConnection(signal);
                 }, PING_TIMEOUT_MS
             );
         } catch (error) {
+            if (signal.aborted) return;
             console.log("Ping timed out. Closing connection.");
             await this.onDisconnected(null, false);
         }
