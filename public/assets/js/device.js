@@ -1,10 +1,15 @@
 // This file is needed and loaded by https://github.com/adafruit/circuitpython/blob/main/supervisor/shared/web_workflow/static/code.html
 
-// Boot strap load everything from code.circuitpython.org
+const BETA_SITE = "https://code-beta.circuitpython.org";
+
+// Use the production editor unless the board is embedded by beta.
 let SITE = "https://code.circuitpython.org";
 if (location.hostname == "localhost" || location.hostname == "127.0.0.1") {
     // For development purposes
     SITE = `${location.protocol}//${location.host}`;
+} else if (window.parent !== window
+        && new URLSearchParams(location.hash.slice(1)).get("embedded-parent") === BETA_SITE) {
+    SITE = BETA_SITE;
 }
 
 async function fetchLocation(location, options = {}) {
@@ -38,16 +43,16 @@ function getTitle(code) {
     return null;
 }
 
-// Fetch the HTML and Replace any relative asset links with absolute links
-let html = replaceAssetLinks(await fetchLocation("/"));
-let title = getTitle(html);
+async function loadEditor() {
+    const html = replaceAssetLinks(await fetchLocation("/"));
+    const title = getTitle(html);
+    document.body.innerHTML = html;
+    if (title) document.title = title;
 
-// Put the HTML into the document
-document.body.innerHTML = html;
-if (title) document.title = title;
+    loadNextScript(Array.from(document.getElementsByTagName("script")));
+}
 
-let scriptElements = Array.from(document.getElementsByTagName("script"));
-function loadNextScript() {
+function loadNextScript(scriptElements) {
     function getNextScript() {
         if (scriptElements.length == 0) {
             return null;
@@ -65,13 +70,13 @@ function loadNextScript() {
 
     // We're only running external scripts
     if (!script.src || !script.src.startsWith(SITE)) {
-        loadNextScript();
+        loadNextScript(scriptElements);
     }
     // Create a replacement for it
     let newScript = document.createElement('script');
     newScript.src = script.src;
     newScript.onload = () => {
-        loadNextScript();
+        loadNextScript(scriptElements);
     };
     if (script.type) {
         newScript.type = script.type;
@@ -82,5 +87,9 @@ function loadNextScript() {
     document.documentElement.appendChild(newScript);
 }
 
-// Start loading the scripts
-loadNextScript();
+// Let beta own its startup, including if this file is later shared by both hosts.
+if (SITE === BETA_SITE && new URL(import.meta.url).origin !== BETA_SITE) {
+    await import(`${BETA_SITE}/assets/js/device.js`);
+} else {
+    await loadEditor();
+}
