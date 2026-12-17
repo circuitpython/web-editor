@@ -93,6 +93,23 @@ test("hosted body and input validation reject unsafe/oversized input before prov
     }
 });
 
+test("hosted generation forwards open tabs and rejects a second source mode", async () => {
+    let calls = 0;
+    const files = [{id: "1", path: "/code.py", source: "import helpers"}, {id: "2", path: "/helpers.py", source: ""}];
+    const input = {provider: "openai", prompt: "Update open tabs", files};
+    const edits = {edits: [{id: "2", source: "value = 1"}]};
+    const handler = createHostedAiHandler({generate: async generation => {
+        calls++;
+        assert.deepEqual(generation, {...input, apiKey: KEY});
+        return edits;
+    }});
+    const valid = await handler(request("/ai-integration", input));
+    assert.equal(valid.status, 200);
+    assert.deepEqual(await valid.json(), edits);
+    assert.equal((await handler(request("/ai-integration", {...input, source: ""}))).status, 400);
+    assert.equal(calls, 1);
+});
+
 test("selected-provider model discovery preserves successful empty lists and fixed fallback metadata", async () => {
     const calls = [];
     const handler = createHostedAiHandler({listModels: async (input, options) => {

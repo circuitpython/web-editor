@@ -1,10 +1,10 @@
 import {CONNECT_EMBEDDED_AI, connectEmbeddedAiEditor, serveEmbeddedAiEditor} from "./embedded-ai-editor.js";
 import {FileTransferClient} from "./web-file-transfer.js";
+import {mountAiPanel} from "../layout.js";
 
 const EDITOR_READY = "circuitpython:embedded-editor-ready";
 const CHECK_EDITOR = "circuitpython:check-embedded-editor";
 const CHANGE_CONNECTION = "circuitpython:change-connection";
-const SHOW_EMBEDDED_AI = "circuitpython:show-embedded-ai";
 const OPEN_EMBEDDED_AI_SETTINGS = "circuitpython:open-embedded-ai-settings";
 const BETA_ORIGIN = "https://code-beta.circuitpython.org";
 const DEFAULT_BOARD_HOST = "circuitpython.local";
@@ -268,14 +268,17 @@ function showBoard(board, chooseConnection, aliasBoard) {
             frame.style.visibility = "";
             if (embeddedAiHost && !aiEditor) {
                 const channel = new MessageChannel();
-                aiEditor = connectEmbeddedAiEditor(channel.port1);
+                const editor = connectEmbeddedAiEditor(channel.port1, {
+                    onPanelBounds(bounds) {
+                        if (aiEditor === editor) embeddedAiHost.setPanelBounds(bounds);
+                    },
+                });
+                aiEditor = editor;
+                embeddedAiHost.setEditor(aiEditor, frame);
                 frame.contentWindow.postMessage(CONNECT_EMBEDDED_AI, board.origin, [channel.port2]);
-                embeddedAiHost.setEditor(aiEditor);
             }
         } else if (event.data === CHANGE_CONNECTION) {
             closeBoard(true);
-        } else if (aiEditor && event.data === SHOW_EMBEDDED_AI) {
-            embeddedAiHost.showPanel();
         } else if (aiEditor && event.data === OPEN_EMBEDDED_AI_SETTINGS) {
             embeddedAiHost.openSettings();
         }
@@ -294,6 +297,27 @@ function showBoard(board, chooseConnection, aliasBoard) {
     dialog.showModal();
 }
 
+// The editor owns the splitter and publishes the reserved area for the hosted panel.
+function observeAiPanelBounds(slot, port) {
+    const blackout = document.getElementById("blackout");
+
+    function publishBounds() {
+        const {left, top, width, height} = slot.getBoundingClientRect();
+        const visible = !slot.hidden && !blackout?.classList.contains("is-blacked-out") && width > 0 && height > 0;
+        port.postMessage({type: "panel-bounds", bounds: visible ? {left, top, width, height} : null});
+    }
+
+    const resizeObserver = new ResizeObserver(publishBounds);
+    resizeObserver.observe(slot);
+    const blackoutObserver = new MutationObserver(publishBounds);
+    if (blackout) blackoutObserver.observe(blackout, {attributes: true, attributeFilter: ["class"]});
+    publishBounds();
+    return () => {
+        resizeObserver.disconnect();
+        blackoutObserver.disconnect();
+    };
+}
+
 function wireEmbeddedFooter(aiCommands) {
     if (window.parent === window) return;
     const value = new URLSearchParams(location.hash.slice(1)).get("embedded-parent");
@@ -306,7 +330,7 @@ function wireEmbeddedFooter(aiCommands) {
     const change = footer?.querySelector(".connection-change");
     if (!change?.hidden) return;
     let stopAiEditor;
-    let aiButton;
+    let aiSlot;
     const announceReady = () => window.parent.postMessage({type: EDITOR_READY, supportsHostedAi: Boolean(aiCommands)}, parent.origin);
     window.addEventListener("message", event => {
         if (event.source !== window.parent || event.origin !== parent.origin) return;
@@ -314,17 +338,16 @@ function wireEmbeddedFooter(aiCommands) {
             announceReady();
         } else if (aiCommands && event.data === CONNECT_EMBEDDED_AI && event.ports.length === 1) {
             stopAiEditor?.();
-            stopAiEditor = serveEmbeddedAiEditor(event.ports[0], aiCommands);
-            if (!aiButton) {
-                aiButton = document.createElement("button");
-                aiButton.type = "button";
-                aiButton.className = "mode-button embedded-wifi-ai-button";
-                aiButton.textContent = "AI";
-                aiButton.title = "Open the hosted AI panel";
-                aiButton.onclick = () => window.parent.postMessage(SHOW_EMBEDDED_AI, parent.origin);
-                footer.querySelector("#btn-mode-editor").after(aiButton);
+            if (!aiSlot) {
+                aiSlot = document.createElement("div");
+                aiSlot.className = "embedded-wifi-ai-slot";
+                mountAiPanel(aiSlot);
+                footer.querySelector("#btn-mode-ai").classList.add("embedded-wifi-ai-button");
                 aiCommands.mountControls(() => window.parent.postMessage(OPEN_EMBEDDED_AI_SETTINGS, parent.origin));
             }
+            const [port] = event.ports;
+            const stopObserving = observeAiPanelBounds(aiSlot, port);
+            stopAiEditor = serveEmbeddedAiEditor(port, aiCommands, {onClose: stopObserving});
         }
     });
     window.addEventListener("pagehide", () => stopAiEditor?.());

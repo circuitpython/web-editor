@@ -116,7 +116,7 @@ export function createHostedAiHandler({generate = generateProgram, listModels = 
                     return send(200, fallback);
                 }
             }
-            fields(input, ["provider", "prompt", "source", "model", "effort"]);
+            fields(input, ["provider", "prompt", "source", "files", "model", "effort"]);
             const generation = {...input, apiKey};
             validateProgramInput(generation);
             return send(200, await generate(generation, options));

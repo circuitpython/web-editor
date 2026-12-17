@@ -3,11 +3,13 @@ import test from "node:test";
 import {MessageChannel} from "node:worker_threads";
 import {connectEmbeddedAiEditor, serveEmbeddedAiEditor} from "../../../js/common/embedded-ai-editor.js";
 
-function connectBoard(t, source, applyResult) {
+const captureText = source => () => ({source, snapshot: {source}});
+
+function connectBoard(t, captureSource, applyResult) {
     const channel = new MessageChannel();
     const editor = connectEmbeddedAiEditor(channel.port1);
     const stop = serveEmbeddedAiEditor(channel.port2, {
-        captureSource: () => ({source, snapshot: {source}}),
+        captureSource,
         applyResult,
     });
     t.after(() => {
@@ -19,8 +21,8 @@ function connectBoard(t, source, applyResult) {
 
 test("an AI edit can use its own board snapshot once", async t => {
     const calls = [];
-    const alpha = connectBoard(t, "print('Alpha')", () => assert.fail("Alpha should stay unchanged"));
-    const bravo = connectBoard(t, "print('Bravo')", (snapshot, edit) => {
+    const alpha = connectBoard(t, captureText("print('Alpha')"), () => assert.fail("Alpha should stay unchanged"));
+    const bravo = connectBoard(t, captureText("print('Bravo')"), (snapshot, edit) => {
         calls.push({snapshot, edit});
         return "Updated Bravo";
     });
@@ -38,7 +40,7 @@ test("an AI edit can use its own board snapshot once", async t => {
 test("closing a connection cancels an edit in the previous board", async t => {
     const started = Promise.withResolvers();
     const canceled = Promise.withResolvers();
-    const board = connectBoard(t, "print('Alpha')", async (_snapshot, _edit, signal) => {
+    const board = connectBoard(t, captureText("print('Alpha')"), async (_snapshot, _edit, signal) => {
         signal.addEventListener("abort", canceled.resolve, {once: true});
         started.resolve();
         await canceled.promise;
@@ -50,4 +52,72 @@ test("closing a connection cancels an edit in the previous board", async t => {
     board.close();
     await assert.rejects(result, /board editor has closed/i);
     await canceled.promise;
+});
+
+test("open Python tabs opt in to a workspace and keep the tab snapshot in the board editor", async t => {
+    const files = [
+        {id: "1", path: "/code.py", source: "import sensors"},
+        {id: "2", path: "/sensors.py", source: "ready = False"},
+    ];
+    const boardSnapshot = {files, board: () => {}};
+    const edits = [
+        {id: "2", source: "ready = True"},
+        {id: "1", source: "import sensors\nprint(sensors.ready)"},
+    ];
+    const receivedScopes = [];
+    const calls = [];
+    const scopeAwareBoard = connectBoard(t, includeOpenTabs => {
+        receivedScopes.push(includeOpenTabs);
+        return includeOpenTabs ? {files, snapshot: boardSnapshot} : captureText(files[0].source)();
+    }, (snapshot, edit) => {
+        calls.push({snapshot, edit});
+        return "Updated two tabs";
+    });
+    const {signal} = new AbortController();
+
+    const active = await scopeAwareBoard.capture(signal);
+    const workspace = await scopeAwareBoard.capture(signal, true);
+    assert.deepEqual(active, {source: files[0].source, snapshot: active.snapshot});
+    assert.deepEqual(workspace, {files, snapshot: workspace.snapshot});
+    assert.equal(typeof workspace.snapshot, "string");
+    assert.deepEqual(receivedScopes, [false, true]);
+    assert.equal(await scopeAwareBoard.apply(workspace.snapshot, {edits}, signal), "Updated two tabs");
+    assert.equal(calls[0].snapshot, boardSnapshot);
+    assert.deepEqual(calls[0].edit, {edits});
+});
+
+test("the board editor rejects workspace edits outside the captured tabs", async t => {
+    const files = [{id: "1", path: "/code.py", source: "print('Alpha')"}];
+    const board = connectBoard(t, () => ({files, snapshot: {files}}), () => {
+        assert.fail("An unknown tab must not reach the editor");
+    });
+    const {signal} = new AbortController();
+    const {snapshot} = await board.capture(signal, true);
+    await assert.rejects(board.apply(snapshot, {edits: [{id: "2", source: "print('Bravo')"}]}, signal));
+});
+
+
+test("the hosted panel receives only valid geometry from its board session", async t => {
+    const {port1, port2} = new MessageChannel();
+    const positions = [];
+    const closed = Promise.withResolvers();
+    const editor = connectEmbeddedAiEditor(port1, {onPanelBounds: bounds => positions.push(bounds)});
+    const stop = serveEmbeddedAiEditor(port2, {
+        captureSource: captureText("print('Hello')"),
+        applyResult: () => assert.fail("Reporting panel geometry must not start an edit"),
+    }, {onClose: closed.resolve});
+    t.after(() => {
+        editor.close();
+        stop();
+    });
+
+    const bounds = {left: 0, top: 240, width: 400, height: 180};
+    port2.postMessage({type: "panel-bounds", bounds: {...bounds, extra: "ignored"}});
+    port2.postMessage({type: "panel-bounds", bounds: {...bounds, width: Infinity}});
+    port2.postMessage({type: "panel-bounds", bounds: {...bounds, height: 0}});
+    port2.postMessage({type: "panel-bounds", bounds: null});
+    await editor.capture(new AbortController().signal);
+    assert.deepEqual(positions, [bounds, null]);
+    editor.close();
+    await closed.promise;
 });

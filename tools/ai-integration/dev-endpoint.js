@@ -1,4 +1,4 @@
-import { generateProgram, listProviderModels, resolveModel, resolveEffort, defaultModelEntry, PROVIDER_MODELS, ProviderError } from "./providers.js";
+import { generateProgram, listProviderModels, resolveModel, resolveEffort, validateProgramInput, defaultModelEntry, PROVIDER_MODELS, ProviderError } from "./providers.js";
 import { createKeyStore, KeyStoreError } from "./key-store.js";
 
 const BODY_LIMIT = 512 * 1024;
@@ -103,14 +103,14 @@ export function createAiIntegrationMiddleware({generate = generateProgram, listM
                 }));
                 return send(response, 200, Object.fromEntries(entries));
             }
-            const {provider, prompt, source, model, effort} = fields(input, ["provider", "prompt", "source", "model", "effort"]);
+            const {provider, model, effort} = fields(input, ["provider", "prompt", "source", "files", "model", "effort"]);
             const selectedModel = resolveModel(provider, model);
             resolveEffort(provider, selectedModel, effort);
             const apiKey = await keyStore.get(provider);
             if (!apiKey) throw new RequestError(400, "Save an API key for this provider first.");
-            send(response, 200, await generate({ provider, apiKey, prompt, source,
-                ...(model === undefined ? {} : {model}),
-                ...(effort === undefined ? {} : {effort}) }, { signal: controller.signal }));
+            const generation = {...input, apiKey};
+            validateProgramInput(generation);
+            send(response, 200, await generate(generation, { signal: controller.signal }));
         } catch (error) {
             const expected = error instanceof RequestError || error instanceof ProviderError || error instanceof KeyStoreError;
             send(response, expected ? error.status : 500,

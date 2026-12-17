@@ -1,6 +1,8 @@
 const INVALID_FILENAME_CHARACTERS = /[<>:"/\\|?*\p{Cc}\p{Cf}]/u;
 const RESERVED_DEVICE_NAME = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])$/i;
 export const MAX_AI_SOURCE_BYTES = 64 * 1024;
+const MAX_AI_FILES = 16;
+const MAX_AI_PATH_BYTES = 1024;
 
 // Shared by the local provider adapter and browser before invoking Save As.
 // Accept one portable Python filename, never a path or a normalized substitute.
@@ -24,4 +26,47 @@ export function readAiEdit(result) {
         throw new Error("The provider returned more than 64 KiB of Python code.");
     }
     return {source, format, saveAs};
+}
+
+function hasFields(value, fields) {
+    return value && typeof value === "object" && !Array.isArray(value)
+        && Object.keys(value).length === fields.length && fields.every(field => Object.hasOwn(value, field));
+}
+
+export function readAiFiles(files) {
+    if (!Array.isArray(files) || !files.length || files.length > MAX_AI_FILES) {
+        throw new Error(`Share between 1 and ${MAX_AI_FILES} open Python tabs.`);
+    }
+    const encoder = new TextEncoder();
+    const ids = new Set();
+    let bytes = 0;
+    for (const file of files) {
+        if (!hasFields(file, ["id", "path", "source"]) || typeof file.id !== "string"
+                || !/^[1-9][0-9]*$/.test(file.id) || Number(file.id) > MAX_AI_FILES || ids.has(file.id)
+                || typeof file.path !== "string" || !file.path.trim() || /\p{Cc}/u.test(file.path)
+                || encoder.encode(file.path).byteLength > MAX_AI_PATH_BYTES || typeof file.source !== "string") {
+            throw new Error("Invalid open Python tab data.");
+        }
+        ids.add(file.id);
+        bytes += encoder.encode(file.source).byteLength;
+        if (bytes > MAX_AI_SOURCE_BYTES) throw new RangeError("Open Python tabs exceed 64 KiB of UTF-8 source in total.");
+    }
+    return files;
+}
+
+export function readAiWorkspaceEdit(result, files) {
+    if (!hasFields(result, ["edits"]) || !Array.isArray(result.edits) || result.edits.length > files.length) {
+        throw new Error("The provider returned invalid edits for the open Python tabs.");
+    }
+    const ids = new Set(files.map(file => file.id));
+    const encoder = new TextEncoder();
+    let bytes = 0;
+    for (const edit of result.edits) {
+        if (!hasFields(edit, ["id", "source"]) || typeof edit.source !== "string" || !ids.delete(edit.id)) {
+            throw new Error("The provider returned invalid edits for the open Python tabs.");
+        }
+        bytes += encoder.encode(edit.source).byteLength;
+        if (bytes > MAX_AI_SOURCE_BYTES) throw new RangeError("The provider returned more than 64 KiB of Python code across the edits.");
+    }
+    return {edits: result.edits};
 }

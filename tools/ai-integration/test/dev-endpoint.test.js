@@ -123,6 +123,24 @@ test("model discovery retains exact-origin, method, JSON and field protections",
     assert.equal((await request("/ai-integration/models", "POST", {apiKey: "browser-key"})).status, 400);
 });
 
+test("local generation forwards open tabs and rejects a second source mode", async t => {
+    const files = [{id: "1", path: "/code.py", source: "import helpers"}, {id: "2", path: "/helpers.py", source: ""}];
+    const input = {provider: "openai", prompt: "Update open tabs", files};
+    const edits = {edits: [{id: "2", source: "value = 1"}]};
+    const key = "local-test-key";
+    const generate = t.mock.fn(async generation => {
+        assert.deepEqual(generation, {...input, apiKey: key});
+        return edits;
+    });
+    const {request, keyStore} = await listen(t, generate);
+    await keyStore.set("openai", key);
+    const valid = await request("/ai-integration", "POST", input);
+    assert.equal(valid.status, 200);
+    assert.deepEqual(await valid.json(), edits);
+    assert.equal((await request("/ai-integration", "POST", {...input, source: ""})).status, 400);
+    assert.equal(generate.mock.callCount(), 1);
+});
+
 test("generation forwards an optional validated model without accepting a provider URL", async t => {
     const generate = t.mock.fn(async (value) => ({source: value.model}));
     const {request, keyStore} = await listen(t, generate);

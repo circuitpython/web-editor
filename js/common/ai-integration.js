@@ -1,5 +1,5 @@
 import {mountAiPanel} from "../layout.js";
-import {MAX_AI_SOURCE_BYTES, readAiEdit} from "./ai-integration-result.js";
+import {MAX_AI_SOURCE_BYTES, readAiEdit, readAiFiles, readAiWorkspaceEdit} from "./ai-integration-result.js";
 import {loadSetting, saveSetting} from "./utilities.js";
 
 // Local development helper. The server uses the provider keys saved in Settings.
@@ -20,8 +20,13 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
         .theme-light .ai-integration-panel { --ai-integration-link-accent: #64338f; }
         .ai-integration-panel .ai-integration-content { flex: 1; min-height: 0; overflow: auto; padding: .65rem; }
         .ai-integration-panel .ai-integration-controls {
-            display: flex; align-items: center; gap: .25rem; margin-top: .4rem;
+            display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; margin-top: .4rem;
         }
+        .ai-integration-panel .ai-integration-scope {
+            display: inline-flex; align-items: center; gap: .35rem; padding: .25rem .15rem;
+            font-size: .875rem; cursor: pointer;
+        }
+        .ai-integration-panel .ai-integration-scope :disabled { cursor: default; }
         .ai-integration-panel .ai-integration-choice {
             appearance: none; field-sizing: content; min-height: 2.75rem; min-width: 0; max-width: 100%;
             padding: .3rem .15rem; color: inherit; background: transparent; border: 0; border-radius: .2rem;
@@ -68,6 +73,9 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
             <div class="ai-integration-controls">
                 <select class="ai-integration-choice" data-field="model" aria-label="Model" hidden></select>
                 <select class="ai-integration-choice" data-field="effort" aria-label="Effort" hidden></select>
+                <label class="ai-integration-scope">
+                    <input type="checkbox" data-field="open-tabs"> Open Python tabs
+                </label>
                 <button class="purple-button" data-action="primary" type="button">
                     <i class="fa-solid" data-field="action-icon" aria-hidden="true" hidden></i>
                     <span data-field="action-label">Apply</span>
@@ -81,6 +89,7 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
     const promptInput = field("prompt");
     const modelInput = field("model");
     const effortInput = field("effort");
+    const openTabsInput = field("open-tabs");
     modelInput.id = id === "ai-page" ? "ai-integration-model" : `${id}-model`;
     effortInput.id = id === "ai-page" ? "ai-integration-effort" : `${id}-effort`;
     const primaryAction = panel.querySelector('[data-action="primary"]');
@@ -133,6 +142,7 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
     function render() {
         const model = getActiveModel();
         promptInput.readOnly = busy;
+        openTabsInput.disabled = busy;
         modelInput.hidden = !model;
         modelInput.disabled = choices.length < 2 || !!modelCheck;
         modelInput.value = model?.value ?? "";
@@ -265,6 +275,7 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
     function closeSession() {
         modelCheck?.abort();
         modelCheck = null;
+        openTabsInput.checked = false;
         cancelPending();
     }
 
@@ -278,22 +289,30 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
         const ticket = generation;
         const requestController = new AbortController();
         controller = requestController;
+        const includeOpenTabs = openTabsInput.checked;
         const selectedEffort = getEffort(model);
         const effort = selectedEffort === model.defaultEffort ? undefined : selectedEffort;
         busy = true;
         status(`Working with ${model.label}…`);
         render();
         try {
-            const captured = await captureSource(requestController.signal);
+            const captured = await captureSource(requestController.signal, includeOpenTabs);
             if (ticket !== generation || requestController.signal.aborted) return;
-            if (typeof captured?.source !== "string") throw new Error("Open a Python tab before generating a suggestion.");
-            if (new TextEncoder().encode(captured.source).byteLength > MAX_AI_SOURCE_BYTES) {
-                throw new Error("This prototype accepts Python files up to 64 KiB in UTF-8.");
+            let input;
+            if (includeOpenTabs) {
+                input = {files: readAiFiles(captured?.files)};
+            } else {
+                if (typeof captured?.source !== "string") throw new Error("Open a Python tab before generating a suggestion.");
+                if (new TextEncoder().encode(captured.source).byteLength > MAX_AI_SOURCE_BYTES) {
+                    throw new Error("AI accepts Python files up to 64 KiB in UTF-8.");
+                }
+                input = {source: captured.source};
             }
             const result = await client.generate({provider: model.provider, model: model.id, effort, prompt,
-                source: captured.source}, requestController.signal);
+                ...input}, requestController.signal);
             if (ticket !== generation || requestController.signal.aborted) return;
-            const message = await applyResult(captured.snapshot, readAiEdit(result), requestController.signal);
+            const edit = includeOpenTabs ? readAiWorkspaceEdit(result, input.files) : readAiEdit(result);
+            const message = await applyResult(captured.snapshot, edit, requestController.signal);
             if (ticket === generation && !requestController.signal.aborted) status(message);
         } catch (error) {
             if (ticket === generation && !requestController.signal.aborted) {

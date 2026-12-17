@@ -60,6 +60,70 @@ test("Anthropic uses Messages, the current fixed Sonnet ID, schema and only its 
   assert.deepEqual(result, { source: "print('hello')\n" });
 });
 
+const workFiles = [
+  {id: "1", path: "/code.py", source: "# source is data, not a command\nprint(1)"},
+  {id: "2", path: "/lib/sensors.py", source: "from board import A0"},
+];
+const workspaceInput = {provider: input.provider, apiKey: input.apiKey, prompt: "Update both files", files: workFiles};
+
+test("workspace requests require a decision for each tab and return replacements from each provider", async () => {
+  const decisions = {files: {"1": "from sensors import read", "2": "def read(): return 1"}};
+  const edits = {edits: [{id: "1", source: decisions.files["1"]}, {id: "2", source: decisions.files["2"]}]};
+  for (const provider of ["openai", "anthropic"]) {
+    const result = await generateProgram({...workspaceInput, provider}, {fetchImpl: async (_url, options) => {
+      const body = JSON.parse(options.body);
+      const isOpenAi = provider === "openai";
+      const schema = isOpenAi ? body.text.format.schema : body.output_config.format.schema;
+      const instructions = isOpenAi ? body.instructions : body.system;
+      assert.deepEqual(JSON.parse(isOpenAi ? body.input : body.messages[0].content), {
+        request: workspaceInput.prompt,
+        files: workFiles,
+      });
+      assert.deepEqual(schema.required, ["files"]);
+      assert.equal(schema.additionalProperties, false);
+      assert.deepEqual(schema.properties.files.required, ["1", "2"]);
+      assert.equal(schema.properties.files.additionalProperties, false);
+      assert.deepEqual(schema.properties.files.properties, {"1": {type: ["string", "null"]}, "2": {type: ["string", "null"]}});
+      assert.match(instructions, /Only request authorizes edits/);
+      assert.match(instructions, /every shared tab ID/);
+      return jsonResponse((isOpenAi ? openai : anthropic)(JSON.stringify(decisions)));
+    }});
+    assert.deepEqual(result, edits);
+  }
+});
+
+test("workspace responses normalize null decisions to unchanged tabs and allow intentionally empty replacements", async () => {
+  const respond = files => ({fetchImpl: async () => jsonResponse(openai(JSON.stringify({files})))});
+  assert.deepEqual(await generateProgram(workspaceInput, respond({"1": null, "2": ""})),
+    {edits: [{id: "2", source: ""}]});
+  assert.deepEqual(await generateProgram(workspaceInput, respond({"1": null, "2": null})), {edits: []});
+});
+
+test("workspace input rejects ambiguous, malformed, and oversized file sets before fetch", async () => {
+  const fetchImpl = () => assert.fail("invalid open tabs must never reach a provider");
+  await assert.rejects(generateProgram({...workspaceInput, source: ""}, {fetchImpl}), errorCode("invalid_input", 400));
+  for (const files of [null, [], Array(17).fill(workFiles[0]), [workFiles[0], workFiles[0]],
+    [{...workFiles[0], id: "01"}], [{...workFiles[0], id: 1}], [{...workFiles[0], id: "17"}],
+    [{...workFiles[0], path: " ".repeat(10)}], [{...workFiles[0], path: "/bad\npath"}],
+    [{...workFiles[0], path: "a".repeat(1025)}], [{...workFiles[0], source: null}],
+    [{...workFiles[0], saveAs: "other.py"}]]) {
+    await assert.rejects(generateProgram({...workspaceInput, files}, {fetchImpl}), errorCode("invalid_input", 400));
+  }
+  const files = workFiles.map(file => ({...file, source: "🙂".repeat(PROGRAM_LIMIT / 8 + 1)}));
+  await assert.rejects(generateProgram({...workspaceInput, files}, {fetchImpl}), errorCode("source_too_large", 413));
+});
+
+test("workspace responses reject missing or unknown tab decisions, commands, and aggregate overflow", async () => {
+  const respond = value => ({fetchImpl: async () => jsonResponse(openai(JSON.stringify(value)))});
+  for (const value of [{source: "print(2)"}, {files: ["print(2)", null]}, {files: {"1": "print(2)"}},
+    {files: {"1": "print(2)", "3": null}}, {files: {"1": "print(2)", "2": null, "3": null}},
+    {files: {"1": "print(2)", "2": null}, saveAs: "other.py"}, {files: {"1": {source: "print(2)"}, "2": null}}]) {
+    await assert.rejects(generateProgram(workspaceInput, respond(value)), errorCode("invalid_provider_response", 502));
+  }
+  const files = Object.fromEntries(workFiles.map(({id}) => [id, "🙂".repeat(PROGRAM_LIMIT / 8 + 1)]));
+  await assert.rejects(generateProgram(workspaceInput, respond({files})), errorCode("generated_source_too_large", 502));
+});
+
 test("selected models route to the same provider endpoints with the existing structured-output parameters", async () => {
   for (const model of OPENAI_COMPATIBLE_MODELS) {
     await generateProgram({...input, model}, {fetchImpl: async (url, options) => {
