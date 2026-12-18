@@ -299,6 +299,23 @@
         width: 100%;
         overflow: hidden;
 
+        .btn-explain-serial-error {
+            display: block;
+            box-sizing: border-box;
+            width: 100%;
+            height: 100%;
+            margin: 0;
+            padding: 0;
+            color: var(--terminal-text-color);
+            background: transparent;
+            cursor: pointer;
+            border: 0;
+            border-bottom: 1px solid currentColor;
+
+            &:hover { border-bottom-width: 2px; }
+            &:focus-visible { outline: 1px solid currentColor; outline-offset: -1px; }
+        }
+
         .xterm .xterm-viewport {
             background-color: transparent;
             overflow-y: scroll;

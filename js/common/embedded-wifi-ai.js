@@ -90,6 +90,7 @@ export function mountEmbeddedWifiAi(client, hosted) {
             panelBounds = bounds;
             updatePanel();
         },
+        openTracebackExplanation: ai.openTracebackExplanation,
         openSettings,
     });
 }

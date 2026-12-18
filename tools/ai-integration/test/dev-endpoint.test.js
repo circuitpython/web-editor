@@ -141,6 +141,23 @@ test("local generation forwards open tabs and rejects a second source mode", asy
     assert.equal(generate.mock.callCount(), 1);
 });
 
+test("local generation resolves the saved key for a standalone serial selection", async t => {
+    const input = {provider: "openai", prompt: "Explain this error", traceback: "NameError: sensor\r\n"};
+    const explanation = {explanation: "The sensor name was used before it was defined."};
+    const key = "local-test-key";
+    const generate = t.mock.fn(async generation => {
+        assert.deepEqual(generation, {...input, apiKey: key});
+        return explanation;
+    });
+    const {request, keyStore} = await listen(t, generate);
+    await keyStore.set("openai", key);
+    const valid = await request("/ai-integration", "POST", input);
+    assert.equal(valid.status, 200);
+    assert.deepEqual(await valid.json(), explanation);
+    assert.equal((await request("/ai-integration", "POST", {...input, source: ""})).status, 400);
+    assert.equal(generate.mock.callCount(), 1);
+});
+
 test("generation forwards an optional validated model without accepting a provider URL", async t => {
     const generate = t.mock.fn(async (value) => ({source: value.model}));
     const {request, keyStore} = await listen(t, generate);

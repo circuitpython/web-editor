@@ -110,6 +110,21 @@ test("hosted generation forwards open tabs and rejects a second source mode", as
     assert.equal(calls, 1);
 });
 
+test("hosted generation forwards a standalone serial selection", async () => {
+    const input = {provider: "openai", prompt: "Explain this error", traceback: "NameError: sensor\r\n"};
+    const explanation = {explanation: "The sensor name was used before it was defined."};
+    const generate = test.mock.fn(async generation => {
+        assert.deepEqual(generation, {...input, apiKey: KEY});
+        return explanation;
+    });
+    const handler = createHostedAiHandler({generate});
+    const valid = await handler(request("/ai-integration", input));
+    assert.equal(valid.status, 200);
+    assert.deepEqual(await valid.json(), explanation);
+    assert.equal((await handler(request("/ai-integration", {...input, source: ""}))).status, 400);
+    assert.equal(generate.mock.callCount(), 1);
+});
+
 test("selected-provider model discovery preserves successful empty lists and fixed fallback metadata", async () => {
     const calls = [];
     const handler = createHostedAiHandler({listModels: async (input, options) => {

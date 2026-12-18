@@ -272,6 +272,9 @@ function showBoard(board, chooseConnection, aliasBoard) {
                     onPanelBounds(bounds) {
                         if (aiEditor === editor) embeddedAiHost.setPanelBounds(bounds);
                     },
+                    onTracebackExplain(traceback) {
+                        if (aiEditor === editor) embeddedAiHost.openTracebackExplanation(traceback);
+                    },
                 });
                 aiEditor = editor;
                 embeddedAiHost.setEditor(aiEditor, frame);
@@ -347,7 +350,15 @@ function wireEmbeddedFooter(aiCommands) {
             }
             const [port] = event.ports;
             const stopObserving = observeAiPanelBounds(aiSlot, port);
-            stopAiEditor = serveEmbeddedAiEditor(port, aiCommands, {onClose: stopObserving});
+            const stopSerialTracebacks = aiCommands.mountSerialTracebacks(traceback => {
+                port.postMessage({type: "traceback-explain", traceback});
+            });
+            stopAiEditor = serveEmbeddedAiEditor(port, aiCommands, {
+                onClose() {
+                    stopObserving();
+                    stopSerialTracebacks();
+                },
+            });
         }
     });
     window.addEventListener("pagehide", () => stopAiEditor?.());

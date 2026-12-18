@@ -103,7 +103,7 @@ export function createAiIntegrationMiddleware({generate = generateProgram, listM
                 }));
                 return send(response, 200, Object.fromEntries(entries));
             }
-            const {provider, model, effort} = fields(input, ["provider", "prompt", "source", "files", "model", "effort"]);
+            const {provider, model, effort} = fields(input, ["provider", "prompt", "source", "files", "traceback", "model", "effort"]);
             const selectedModel = resolveModel(provider, model);
             resolveEffort(provider, selectedModel, effort);
             const apiKey = await keyStore.get(provider);
@@ -114,7 +114,7 @@ export function createAiIntegrationMiddleware({generate = generateProgram, listM
         } catch (error) {
             const expected = error instanceof RequestError || error instanceof ProviderError || error instanceof KeyStoreError;
             send(response, expected ? error.status : 500,
-                { error: expected ? error.message : "Could not generate an edit. Try again." });
+                { error: expected ? error.message : "Could not complete the AI request. Try again." });
         }
     };
 }

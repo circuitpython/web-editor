@@ -116,14 +116,14 @@ export function createHostedAiHandler({generate = generateProgram, listModels = 
                     return send(200, fallback);
                 }
             }
-            fields(input, ["provider", "prompt", "source", "files", "model", "effort"]);
+            fields(input, ["provider", "prompt", "source", "files", "traceback", "model", "effort"]);
             const generation = {...input, apiKey};
             validateProgramInput(generation);
             return send(200, await generate(generation, options));
         } catch (error) {
             const expected = error instanceof RequestError || error instanceof ProviderError;
             return send(expected ? error.status : request.signal.aborted ? 408 : 500, {
-                error: expected ? error.message : request.signal.aborted ? "The AI request was canceled." : "Could not generate an edit. Try again.",
+                error: expected ? error.message : request.signal.aborted ? "The AI request was canceled." : "Could not complete the AI request. Try again.",
             });
         }
     };
