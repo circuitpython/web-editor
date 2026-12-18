@@ -348,15 +348,15 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
 
     function openTracebackExplanation(text) {
         if (explanation) return false;
-        let selected;
+        let traceback;
         try {
-            selected = readAiTraceback(text);
+            traceback = readAiTraceback(text);
         } catch (error) {
             status(error.message);
             return false;
         }
-        explanation = {text: selected, controller: null, result: null, error: ""};
-        dialogTraceback.textContent = selected;
+        explanation = {text: traceback, controller: null, result: null, error: ""};
+        dialogTraceback.textContent = traceback;
         dialogTraceback.closest("details").open = true;
         tracebackDialog.showModal();
         renderTracebackExplanation();

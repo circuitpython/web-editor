@@ -37,10 +37,10 @@ function hasFields(value, fields) {
 
 export function readAiTraceback(text) {
     if (typeof text !== "string" || !text.trim()) {
-        throw new Error("Select the traceback in Serial first.");
+        throw new Error("The traceback is missing or invalid.");
     }
     if (new TextEncoder().encode(text).byteLength > MAX_AI_TRACEBACK_BYTES) {
-        throw new RangeError("Select up to 16 KiB of serial text.");
+        throw new RangeError("The traceback exceeds the 16 KiB limit.");
     }
     return text;
 }

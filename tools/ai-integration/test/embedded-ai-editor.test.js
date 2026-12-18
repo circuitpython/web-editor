@@ -123,13 +123,13 @@ test("the hosted panel receives only valid geometry from its board session", asy
 });
 
 
-test("the board bridge accepts only bounded serial text for the explanation popup", async t => {
+test("the board bridge accepts only bounded tracebacks for the explanation popup", async t => {
     const {port1, port2} = new MessageChannel();
     const explanations = [];
     const editor = connectEmbeddedAiEditor(port1, {onTracebackExplain: text => explanations.push(text)});
     const stop = serveEmbeddedAiEditor(port2, {
         captureSource: captureText("print('snapshot test')"),
-        applyResult: () => assert.fail("Attaching serial output must not apply an edit"),
+        applyResult: () => assert.fail("Opening a traceback explanation must not apply an edit"),
     });
     t.after(() => {
         editor.close();

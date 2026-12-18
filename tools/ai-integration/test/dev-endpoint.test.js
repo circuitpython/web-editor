@@ -141,7 +141,7 @@ test("local generation forwards open tabs and rejects a second source mode", asy
     assert.equal(generate.mock.callCount(), 1);
 });
 
-test("local generation resolves the saved key for a standalone serial selection", async t => {
+test("local generation resolves the saved key for a traceback", async t => {
     const input = {provider: "openai", prompt: "Explain this error", traceback: "NameError: sensor\r\n"};
     const explanation = {explanation: "The sensor name was used before it was defined."};
     const key = "local-test-key";

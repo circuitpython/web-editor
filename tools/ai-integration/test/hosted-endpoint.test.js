@@ -110,7 +110,7 @@ test("hosted generation forwards open tabs and rejects a second source mode", as
     assert.equal(calls, 1);
 });
 
-test("hosted generation forwards a standalone serial selection", async () => {
+test("hosted generation forwards a traceback", async () => {
     const input = {provider: "openai", prompt: "Explain this error", traceback: "NameError: sensor\r\n"};
     const explanation = {explanation: "The sensor name was used before it was defined."};
     const generate = test.mock.fn(async generation => {
