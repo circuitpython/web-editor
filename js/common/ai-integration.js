@@ -90,7 +90,7 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
                 <select class="ai-integration-choice" data-field="model" aria-label="Model" hidden></select>
                 <select class="ai-integration-choice" data-field="effort" aria-label="Effort" hidden></select>
                 <label class="ai-integration-scope">
-                    <input type="checkbox" data-field="open-tabs"> Open Python tabs
+                    <input type="checkbox" data-field="open-tabs"> Include open Python tab contents
                 </label>
                 <button class="purple-button" data-action="primary" type="button">
                     <i class="fa-solid" data-field="action-icon" aria-hidden="true" hidden></i>
