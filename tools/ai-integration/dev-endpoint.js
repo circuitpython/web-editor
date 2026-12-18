@@ -1,4 +1,5 @@
-import { generateProgram, listProviderModels, resolveModel, resolveEffort, validateProgramInput, defaultModelEntry, PROVIDER_MODELS, ProviderError } from "./providers.js";
+import { AI_PROVIDER_IDS } from "../../js/common/ai-providers.js";
+import { generateProgram, listProviderModels, resolveModel, resolveEffort, validateProgramInput, defaultModelEntry, ProviderError } from "./providers.js";
 import { createKeyStore, KeyStoreError } from "./key-store.js";
 
 const BODY_LIMIT = 512 * 1024;
@@ -86,7 +87,7 @@ export function createAiIntegrationMiddleware({generate = generateProgram, listM
             }
             if (path === "/ai-integration/models") {
                 fields(input, []);
-                const entries = await Promise.all(Object.keys(PROVIDER_MODELS).map(async provider => {
+                const entries = await Promise.all(AI_PROVIDER_IDS.map(async provider => {
                     const apiKey = await keyStore.get(provider);
                     if (!apiKey) return [provider, null];
                     try {

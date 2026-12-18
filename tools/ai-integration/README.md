@@ -3,7 +3,7 @@
 ## Hosted beta
 
 Open [the beta editor](https://code-beta.circuitpython.org/), save your own
-OpenAI or Claude API key in **Settings → AI provider keys**, then select **AI**
+OpenAI, Claude, or Ollama Cloud API key in **Settings → AI provider keys**, then select **AI**
 in the footer. The keys are saved in that browser's settings for the beta site.
 The beta server forwards each AI request over HTTPS to its provider using your
 key without saving the key. Use **Remove** in Settings to clear a saved key.
@@ -16,8 +16,8 @@ listens on this computer's loopback interface.
 
 Save an API key under **Settings → AI provider keys**. Open a Python file or
 start a blank document, then select **AI** in the footer to open the panel.
-Describe the edit. Select the current model to open its menu of Claude and GPT
-versions grouped by family. Select the current effort to change it when the
+Describe the edit. Select the current model to open the menu of available
+models grouped by family. Select the current effort to change it when the
 model supports multiple levels. The picker starts at **Low**
 for GPT and at the model's default level for Claude. The editor remembers your
 model and any effort you set. Changing effort to **Medium** or higher allows
@@ -42,6 +42,11 @@ The editor checks model availability with each saved key when the AI panel
 opens and after Settings closes. Claude reports which models support the
 structured output the editor uses. For OpenAI, the editor checks availability
 against models with documented Responses API and structured output support.
+For Ollama Cloud, [create an Ollama API key](https://docs.ollama.com/cloud/api)
+and enter it in the **Ollama Cloud API key** field. The editor lists cloud text
+models and uses each model's default effort. The editor validates Ollama Cloud
+replies before applying edits. [Ollama Cloud capabilities](https://docs.ollama.com/cloud)
+
 These checks use the providers' model listing APIs. The local server saves keys
 in a private file outside the checkout. On macOS the file is
 `~/Library/Application Support/CircuitPython Web Editor/ai-integration-keys.json`.

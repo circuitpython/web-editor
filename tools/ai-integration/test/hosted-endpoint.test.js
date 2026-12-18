@@ -35,9 +35,13 @@ test("hosted generation forwards only this request's header key and preserves op
     assert.equal(response.headers.get("access-control-allow-origin"), null);
     assert.deepEqual(await response.json(), {source: null, format: true, saveAs: "hello.py"});
     assert.deepEqual(calls[0], {...INPUT, model: "gpt-6-luna", effort: "none", apiKey: KEY});
+    const ollamaInput = {...INPUT, provider: "ollama"};
     const secondKey = "second-request-key";
-    await handler(request("/ai-integration", INPUT, {headers: {Authorization: "Bearer " + secondKey}}));
-    assert.equal(calls[1].apiKey, secondKey);
+    const ollama = await handler(request("/ai-integration", ollamaInput, {headers: {Authorization: "Bearer " + secondKey}}));
+    assert.equal(ollama.status, 200);
+    assert.deepEqual(calls[1], {...ollamaInput, apiKey: secondKey});
+    assert.equal((await handler(request("/ai-integration", {...ollamaInput, apiKey: KEY}))).status, 400);
+    assert.equal(calls.length, 2);
 });
 
 test("HTTPS request URL and browser Origin must both be the exact beta origin", async () => {
@@ -137,25 +141,29 @@ test("selected-provider model discovery preserves successful empty lists and fix
         calls.push(input);
         assert.equal(options.signal.aborted, false);
         if (input.provider === "anthropic") throw new Error(KEY + " private upstream details");
-        return [];
+        return input.provider === "ollama" ? [defaultModelEntry("ollama")] : [];
     }});
     assert.deepEqual(await (await handler(request("/ai-integration/models", {provider: "openai"}))).json(), {models: []});
     const result = await (await handler(request("/ai-integration/models", {provider: "anthropic"}))).json();
     assert.deepEqual(result.models, [defaultModelEntry("anthropic")]);
     assert.equal(typeof result.error, "string");
     assert.ok(!JSON.stringify(result).includes(KEY));
-    assert.deepEqual(calls, [{provider: "openai", apiKey: KEY}, {provider: "anthropic", apiKey: KEY}]);
+    const ollama = await handler(request("/ai-integration/models", {provider: "ollama"}));
+    assert.deepEqual(await ollama.json(), {models: [defaultModelEntry("ollama")]});
+    assert.deepEqual(calls, ["openai", "anthropic", "ollama"].map(provider => ({provider, apiKey: KEY})));
 });
 
 test("hosted model discovery reports rejected keys while keeping the default model available", async () => {
     const handler = createHostedAiHandler({fetchImpl: async () => new Response(KEY, {status: 403})});
-    const response = await handler(request("/ai-integration/models", {provider: "openai"}));
-    assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), {
-        models: [defaultModelEntry("openai")],
-        error: "Could not load available models. Showing the default model.",
-        errorCode: "provider_auth",
-    });
+    for (const provider of ["openai", "ollama"]) {
+        const response = await handler(request("/ai-integration/models", {provider}));
+        assert.equal(response.status, 200);
+        assert.deepEqual(await response.json(), {
+            models: [defaultModelEntry(provider)],
+            error: "Could not load available models. Showing the default model.",
+            errorCode: "provider_auth",
+        });
+    }
 });
 
 test("hosted adapter uses fixed upstream HTTPS endpoints, no caching and manual redirects", async () => {

@@ -2,9 +2,9 @@ import {mountAiPanel} from "../layout.js";
 import {MAX_AI_SOURCE_BYTES, readAiEdit, readAiEditSummary, readAiExplanation, readAiFiles, readAiTraceback,
     readAiWorkspaceEdit} from "./ai-integration-result.js";
 import {loadSetting, saveSetting} from "./utilities.js";
+import {AI_PROVIDERS as PROVIDERS, AI_PROVIDER_IDS} from "./ai-providers.js";
 
 // Local development helper. The server uses the provider keys saved in Settings.
-const PROVIDERS = {openai: "OpenAI", anthropic: "Claude"};
 const MODEL_FAMILIES = ["Claude Opus", "Claude Fable", "Claude Sonnet", "Claude Haiku", "Claude Mythos", "GPT"];
 const EFFORT_LABELS = {
     none: "None", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max",
@@ -201,8 +201,9 @@ export function createAiIntegrationPanel({
         const savedModel = loadSetting("aiModel", null);
         if (Object.hasOwn(PROVIDERS, savedModel?.provider) && typeof savedModel.id === "string") {
             preferred = savedModel;
-        } else if (loadSetting("aiProvider", "openai") === "anthropic") {
-            preferred.provider = "anthropic";
+        } else {
+            const savedProvider = loadSetting("aiProvider", "openai");
+            if (Object.hasOwn(PROVIDERS, savedProvider)) preferred.provider = savedProvider;
         }
     } catch {
         // Missing, malformed, or unavailable storage falls back to OpenAI.
@@ -307,7 +308,7 @@ export function createAiIntegrationPanel({
         else if (modelCheck) renderAction("Checking models…");
         else if (model) renderAction("Apply", "fa-arrow-up");
         else if (!catalog) renderAction("Retry");
-        else if (!catalog.openai && !catalog.anthropic) renderAction("Add API key");
+        else if (AI_PROVIDER_IDS.every(provider => !catalog[provider])) renderAction("Add API key");
         else renderAction("Open Settings");
         historyButton.disabled = busy || settingsOpening;
         undoEdit.disabled = busy || movingHistory || history.position === 0;
@@ -370,19 +371,20 @@ export function createAiIntegrationPanel({
         for (const [provider, name] of Object.entries(PROVIDERS)) {
             const entry = catalog?.[provider];
             if (!entry) continue;
+            const fallback = entry.models.length ? " Showing the default." : "";
             if (entry.errorCode === "provider_auth") {
-                messages.push(`${name} rejected this API key or account access when listing models. Showing the default.`);
+                messages.push(`${name} rejected this API key or account access when listing models.${fallback}`);
             } else if (entry.error) {
-                messages.push(`Could not check ${name} models. Showing the default.`);
+                messages.push(`Could not check ${name} models.${fallback}`);
             }
             if (!entry.models.length) {
-                messages.push(`No compatible ${name} models are available for this key.`);
+                if (!entry.error && !entry.errorCode) messages.push(`No compatible ${name} models are available for this key.`);
                 continue;
             }
             for (const model of entry.models) {
                 const {id, label} = model;
                 const family = model.family || name;
-                const efforts = Array.isArray(model.efforts)
+                const efforts = provider !== "ollama" && Array.isArray(model.efforts)
                     ? model.efforts.filter(level => typeof level === "string" && Object.hasOwn(EFFORT_LABELS, level)) : [];
                 const defaultEffort = efforts.includes(model.defaultEffort) ? model.defaultEffort : null;
                 const value = `${provider}:${id}`;
@@ -409,13 +411,14 @@ export function createAiIntegrationPanel({
         try {
             const result = await client.models(requestSignal);
             if (modelCheck !== request || requestSignal.aborted) return;
-            const valid = result && Object.keys(PROVIDERS).every(provider => {
+            const valid = result && AI_PROVIDER_IDS.every(provider => {
                 const entry = result[provider];
-                return entry === null || (Array.isArray(entry?.models) && entry.models.every(
+                return (provider === "ollama" && !Object.hasOwn(result, provider))
+                    || entry === null || (Array.isArray(entry?.models) && entry.models.every(
                     model => typeof model?.id === "string" && typeof model.label === "string"
                         && (model.family === undefined || typeof model.family === "string")));
             });
-            setCatalog(valid ? result : null);
+            setCatalog(valid ? {...result, ollama: result.ollama ?? null} : null);
         } catch {
             if (modelCheck === request && !requestSignal.aborted) setCatalog(null);
         } finally {

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { generateProgram, listProviderModels, ProviderError, PROGRAM_LIMIT, PROMPT_LIMIT, PROVIDER_MODELS, OPENAI_COMPATIBLE_MODELS } from "../providers.js";
+import { defaultModelEntry, generateProgram, listProviderModels, ProviderError, PROGRAM_LIMIT, PROMPT_LIMIT, PROVIDER_MODELS, OPENAI_COMPATIBLE_MODELS } from "../providers.js";
 import {isAiSaveFilename, MAX_AI_TRACEBACK_BYTES, readAiEditSummary} from "../../../js/common/ai-integration-result.js";
 
 const input = { provider: "openai", apiKey: "private-test-key", prompt: "Print hello", source: "" };
@@ -579,4 +579,133 @@ test("caller cancellation reaches fetch and is returned without exception detail
     options.signal.throwIfAborted();
   } }), errorCode("request_aborted", 408));
   await assert.rejects(generateProgram(input, { signal: controller.signal, fetchImpl: () => assert.fail("already canceled") }), errorCode("request_aborted", 408));
+});
+
+const ollamaInput = {...input, provider: "ollama"};
+const ollama = (text = JSON.stringify({source: "print('hello')", format: false, saveAs: null})) => ({
+  done: true, done_reason: "stop", message: {role: "assistant", content: text},
+});
+
+function ollamaSchema(body) {
+  const prefix = " Return a JSON object matching this schema: ";
+  return JSON.parse(body.messages[0].content.split(prefix)[1]);
+}
+
+test("Ollama Cloud sends bearer-authenticated chat with an explicit schema in the prompt", async () => {
+  const result = await generateProgram({...ollamaInput, includeSummary: true}, {fetchImpl: async (url, options) => {
+    assert.equal(url, "https://ollama.com/api/chat");
+    assert.equal(options.method, "POST");
+    assert.equal(options.credentials, "omit");
+    assert.equal(options.redirect, "error");
+    assert.equal(options.headers.Authorization, `Bearer ${input.apiKey}`);
+    assert.equal(options.headers["x-api-key"], undefined);
+    assert.ok(!options.body.includes(input.apiKey));
+    const body = JSON.parse(options.body);
+    assert.equal(body.model, "gemma4:31b");
+    assert.equal(body.stream, false);
+    assert.equal(body.format, undefined);
+    assert.equal(body.tools, undefined);
+    assert.equal(body.think, undefined);
+    assert.equal(body.options.num_predict, 8192);
+    assert.deepEqual(body.messages.map(message => message.role), ["system", "user"]);
+    assert.deepEqual(JSON.parse(body.messages[1].content), {request: input.prompt, current_source: ""});
+    const schema = ollamaSchema(body);
+    assert.equal(schema.additionalProperties, false);
+    assert.deepEqual(schema.required, ["source", "format", "saveAs", "summary"]);
+    const response = ollama('```json\r\n{"source":null,"format":true,"saveAs":null,"summary":"Format the active tab."}\r\n```');
+    response.message.thinking = "Private chain of thought.";
+    response.message.tool_calls = [];
+    return jsonResponse(response);
+  }});
+  assert.deepEqual(result, {source: null, format: true, saveAs: null, summary: "Format the active tab."});
+});
+
+test("Ollama Cloud uses existing workspace decisions, summaries and traceback validation", async () => {
+  const summary = "Update the helper and its caller.";
+  const decisions = {files: {"1": "from sensors import read", "2": "def read(): return 1"}, summary};
+  const workspace = await generateProgram({...workspaceInput, provider: "ollama", model: "qwen3-coder:480b", includeSummary: true}, {
+    fetchImpl: async (_url, options) => {
+      const body = JSON.parse(options.body);
+      assert.equal(body.model, "qwen3-coder:480b");
+      assert.deepEqual(JSON.parse(body.messages[1].content), {request: workspaceInput.prompt, files: workFiles});
+      const schema = ollamaSchema(body);
+      assert.deepEqual(schema.required, ["files", "summary"]);
+      assert.deepEqual(schema.properties.files.required, ["1", "2"]);
+      assert.equal(schema.properties.files.additionalProperties, false);
+      return jsonResponse(ollama(JSON.stringify(decisions)));
+    },
+  });
+  assert.deepEqual(workspace, {edits: [{id: "1", source: decisions.files["1"]}, {id: "2", source: decisions.files["2"]}], summary});
+  const explanation = "The variable needs to be defined before line 1.";
+  const diagnosed = await generateProgram({...tracebackInput, provider: "ollama", includeSummary: true}, {
+    fetchImpl: async (_url, options) => {
+      const body = JSON.parse(options.body);
+      assert.deepEqual(JSON.parse(body.messages[1].content), {request: tracebackInput.prompt, traceback: tracebackInput.traceback});
+      assert.deepEqual(ollamaSchema(body).required, ["explanation"]);
+      return jsonResponse(ollama(JSON.stringify({explanation})));
+    },
+  });
+  assert.deepEqual(diagnosed, {explanation});
+});
+
+test("Ollama Cloud rejects incomplete chat, tool calls, invalid fields, and prose around JSON", async () => {
+  const wrapped = ollama().message.content;
+  const failures = [
+    [{...ollama(), done_reason: "length"}, "provider_incomplete"],
+    [{...ollama(), done: false}, "provider_incomplete"],
+    [{...ollama(), done_reason: undefined}, "invalid_provider_response"],
+    [{...ollama(), message: {role: "assistant", content: wrapped, tool_calls: [{function: {name: "write_file"}}]}}, "invalid_provider_response"],
+    [ollama(`Here is your edit: ${wrapped}`), "invalid_provider_response"],
+    [ollama(`\`\`\`json\n${wrapped}\n\`\`\`\nExplanation`), "invalid_provider_response"],
+    [ollama('{"source":"print(1)","format":false,"saveAs":"../code.py"}'), "invalid_provider_response"],
+    [ollama('{"source":"print(1)","format":false,"saveAs":null,"run":true}'), "invalid_provider_response"],
+  ];
+  for (const [value, code] of failures) {
+    await assert.rejects(generateProgram(ollamaInput, {fetchImpl: async () => jsonResponse(value)}), errorCode(code, 502));
+  }
+  const workspace = {...workspaceInput, provider: "ollama"};
+  const unknownTab = ollama('{"files":{"1":"print(1)","3":null}}');
+  await assert.rejects(generateProgram(workspace, {fetchImpl: async () => jsonResponse(unknownTab)}),
+    errorCode("invalid_provider_response", 502));
+});
+
+test("Ollama Cloud validates model names and rejects explicit efforts before fetch", async () => {
+  const fetchImpl = () => assert.fail("invalid Ollama option must not reach the provider");
+  for (const model of ["", "https://example.com/model", "../code", "model\n", "model:tag:latest", "x".repeat(129), null]) {
+    await assert.rejects(generateProgram({...ollamaInput, model}, {fetchImpl}), errorCode("invalid_model", 400));
+  }
+  await assert.rejects(generateProgram({...ollamaInput, effort: "low"}, {fetchImpl}), errorCode("invalid_effort", 400));
+});
+
+test("Ollama Cloud discovers text completion models and prefers the verified default", async () => {
+  const model = (id, capabilities = ["completion"]) => ({model: id, name: id, capabilities});
+  const models = await listProviderModels(ollamaInput, {fetchImpl: async (url, options) => {
+    assert.equal(url, "https://ollama.com/api/tags");
+    assert.equal(options.method, "GET");
+    assert.equal(options.headers.Authorization, `Bearer ${input.apiKey}`);
+    assert.equal(options.redirect, "error");
+    assert.equal(options.credentials, "omit");
+    return jsonResponse({models: [
+      model("qwen3.5:397b", ["completion", "thinking"]),
+      model("nimble", ["decision"]),
+      model("nomic-embed-text", ["embedding"]),
+      model("gemma4:31b"),
+      model("qwen3.5:397b"),
+      model("owner/Model:latest"),
+      model("invalid/completion", "completion"),
+      model("https://untrusted.example"),
+      model(`model-${input.apiKey}`),
+      {name: "name-only:latest", capabilities: ["completion"]},
+      null,
+    ]});
+  }});
+  assert.deepEqual(models, ["gemma4:31b", "qwen3.5:397b", "owner/Model:latest", "name-only:latest"].map(id => ({
+    id, label: id, family: "Ollama Cloud", efforts: [], defaultEffort: null,
+  })));
+  assert.deepEqual(models[0], defaultModelEntry("ollama"));
+  assert.ok(!JSON.stringify(models).includes(input.apiKey));
+  await assert.rejects(listProviderModels(ollamaInput, {fetchImpl: async () => jsonResponse({models: null})}),
+    errorCode("invalid_provider_response", 502));
+  await assert.rejects(listProviderModels(ollamaInput, {fetchImpl: async () => jsonResponse({models: Array(501).fill(model("x"))})}),
+    errorCode("provider_models_too_large", 502));
 });
