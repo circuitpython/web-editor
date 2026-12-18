@@ -1,3 +1,5 @@
+import {AI_PROVIDERS, AI_PROVIDER_IDS as providers} from "./ai-providers.js";
+
 // The settings controls receive presence flags for previously saved keys.
 export function mountAiIntegrationSettings(container, client, hosted) {
     const section = document.createElement("section");
@@ -11,7 +13,7 @@ export function mountAiIntegrationSettings(container, client, hosted) {
     // All interpolated values below are fixed provider names, never credentials.
     section.innerHTML = `
         <style>
-            .ai-integration-settings { border-top: 1px solid #888; padding-top: .8rem; margin-top: .25rem; }
+            #settings-content > .ai-integration-settings { border-top: 1px solid #888; padding-top: .8rem; margin-top: .25rem; }
             .ai-integration-settings h3 { margin: 0 0 .5rem; font-size: 1.1rem; }
             .ai-integration-settings p { margin: .45rem 0; line-height: 1.4; }
             .ai-integration-settings fieldset { border: 0; padding: 0; margin: 1rem 0; min-width: 0; }
@@ -49,10 +51,9 @@ export function mountAiIntegrationSettings(container, client, hosted) {
                 Saving a new key replaces the previous one immediately.
             </p>
         </div>
-        ${[
-            ["openai", "OpenAI"],
-            ["anthropic", "Claude"],
-        ].map(([provider, name]) => `
+        ${providers.map(provider => {
+            const name = AI_PROVIDERS[provider];
+            return `
             <fieldset data-provider="${provider}">
                 <div class="ai-integration-key-header">
                     <label class="ai-integration-key-label" for="ai-integration-settings-${provider}">${name} API key</label>
@@ -64,15 +65,15 @@ export function mountAiIntegrationSettings(container, client, hosted) {
                 <div class="ai-integration-key-actions">
                     <button class="purple-button" type="button" data-save="${provider}" aria-label="Save ${name} API key">Save key</button>
                     <button class="purple-button" type="button" data-remove="${provider}" aria-label="Remove ${name} API key">Remove</button>
+                    ${provider === "ollama" ? '<a href="https://ollama.com/settings/keys" target="_blank" rel="noopener noreferrer" aria-label="Get an Ollama Cloud API key">Get API key</a>' : ""}
                 </div>
             </fieldset>
-        `).join("")}
+        `; }).join("")}
         <p class="ai-integration-key-status" data-status role="status" aria-live="polite"></p>
     `;
     container.appendChild(section);
 
-    const providers = ["openai", "anthropic"];
-    const providerName = provider => provider === "openai" ? "OpenAI" : "Claude";
+    const providerName = provider => AI_PROVIDERS[provider];
     const controls = Object.fromEntries(providers.map(provider => [provider, {
         input: section.querySelector(`[data-key="${provider}"]`),
         save: section.querySelector(`[data-save="${provider}"]`),
@@ -112,10 +113,11 @@ export function mountAiIntegrationSettings(container, client, hosted) {
         try {
             const result = await client.keys(method, body, pending.signal);
             if (closed || pending.signal.aborted) return;
-            if (typeof result?.openai !== "boolean" || typeof result?.anthropic !== "boolean") {
-                throw new Error("Could not read saved-key status.");
-            }
-            flags = {openai: result.openai, anthropic: result.anthropic};
+            const valid = result && providers.every(provider => typeof result[provider] === "boolean"
+                || (provider === "ollama" && !Object.hasOwn(result, provider)));
+            if (!valid) throw new Error("Could not read saved-key status.");
+            // Older local servers do not include the newly added provider.
+            flags = Object.fromEntries(providers.map(provider => [provider, result[provider] === true]));
             status.textContent = successMessage;
         } catch (error) {
             if (!closed && !pending.signal.aborted) {

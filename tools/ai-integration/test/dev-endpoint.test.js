@@ -7,7 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { createAiIntegrationMiddleware } from "../dev-endpoint.js";
 import { createKeyStore } from "../key-store.js";
-import { PROVIDER_MODELS } from "../providers.js";
+import { defaultModelEntry, PROVIDER_MODELS } from "../providers.js";
 
 async function listen(t, generate, listModels) {
     const temporary = await mkdtemp(join(tmpdir(), "ai-integration-endpoint-"));
@@ -32,8 +32,8 @@ async function listen(t, generate, listModels) {
     return {request, keyStore, origin};
 }
 
-test("generation resolves the saved provider key without a browser key", async t => {
-    const input = {provider: "openai", prompt: "Print hi.", source: ""};
+test("local Ollama generation resolves the saved key without a browser key", async t => {
+    const input = {provider: "ollama", prompt: "Print hi.", source: ""};
     const key = "synthetic-saved-key";
     const generate = t.mock.fn(async (received, { signal }) => {
         assert.deepEqual(received, {...input, apiKey: key});
@@ -42,7 +42,7 @@ test("generation resolves the saved provider key without a browser key", async t
     });
     const {request, keyStore} = await listen(t, generate);
     assert.equal((await request("/ai-integration", "POST", input)).status, 400, "a provider key is required");
-    await keyStore.set("openai", key);
+    await keyStore.set("ollama", key);
     assert.equal((await request("/ai-integration", "POST", input, {Origin: "https://example.com"})).status, 403);
     assert.equal(generate.mock.callCount(), 0);
     assert.deepEqual(await (await request("/ai-integration", "POST", input)).json(), {source: 'print("hi")\n'});
@@ -57,40 +57,49 @@ test("key endpoints return only presence flags and save, replace and remove inde
         assert.equal(response.status, 200);
         assert.deepEqual(await response.json(), expected);
     };
-    await status("POST", {}, {openai: false, anthropic: false});
-    await status("PUT", {provider: "openai", apiKey: "synthetic-first"}, {openai: true, anthropic: false});
-    await status("PUT", {provider: "openai", apiKey: "synthetic-replacement"}, {openai: true, anthropic: false});
-    await status("PUT", {provider: "anthropic", apiKey: "synthetic-other-provider"}, {openai: true, anthropic: true});
-    await status("DELETE", {provider: "openai"}, {openai: false, anthropic: true});
-    await status("POST", {}, {openai: false, anthropic: true});
+    await status("POST", {}, {openai: false, anthropic: false, ollama: false});
+    await status("PUT", {provider: "openai", apiKey: "synthetic-first"}, {openai: true, anthropic: false, ollama: false});
+    await status("PUT", {provider: "openai", apiKey: "synthetic-replacement"}, {openai: true, anthropic: false, ollama: false});
+    await status("PUT", {provider: "anthropic", apiKey: "synthetic-other-provider"}, {openai: true, anthropic: true, ollama: false});
+    await status("PUT", {provider: "ollama", apiKey: "synthetic-ollama"}, {openai: true, anthropic: true, ollama: true});
+    await status("DELETE", {provider: "openai"}, {openai: false, anthropic: true, ollama: true});
+    await status("DELETE", {provider: "ollama"}, {openai: false, anthropic: true, ollama: false});
+    await status("POST", {}, {openai: false, anthropic: true, ollama: false});
 });
 
 test("model discovery uses saved provider keys, skips absent keys and preserves successful empty lists", async t => {
+    const catalogs = {
+        openai: [],
+        anthropic: [{id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5"}],
+        ollama: [defaultModelEntry("ollama")],
+    };
     const listModels = t.mock.fn(async ({provider, apiKey}, {signal}) => {
         assert.equal(signal.aborted, false);
         assert.equal(apiKey, "synthetic-" + provider);
-        return provider === "openai" ? [] : [{id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5"}];
+        return catalogs[provider];
     });
     const {request, keyStore} = await listen(t, () => assert.fail("listing must not generate"), listModels);
-    assert.deepEqual(await (await request("/ai-integration/models", "POST", {})).json(), {openai: null, anthropic: null});
+    assert.deepEqual(await (await request("/ai-integration/models", "POST", {})).json(), {openai: null, anthropic: null, ollama: null});
     assert.equal(listModels.mock.callCount(), 0);
     await keyStore.set("openai", "synthetic-openai");
-    assert.deepEqual(await (await request("/ai-integration/models", "POST", {})).json(), {openai: {models: []}, anthropic: null});
+    assert.deepEqual(await (await request("/ai-integration/models", "POST", {})).json(), {openai: {models: []}, anthropic: null, ollama: null});
     await keyStore.set("anthropic", "synthetic-anthropic");
+    await keyStore.set("ollama", "synthetic-ollama");
     assert.deepEqual(await (await request("/ai-integration/models", "POST", {})).json(), {
-        openai: {models: []}, anthropic: {models: [{id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5"}]},
+        openai: {models: catalogs.openai}, anthropic: {models: catalogs.anthropic}, ollama: {models: catalogs.ollama},
     });
 });
 
 test("a failed provider listing falls back independently without echoing its key or raw error", async t => {
     const privateText = "synthetic-openai-private-error";
     const listModels = async ({provider}) => {
-        if (provider === "openai") throw new Error(privateText);
+        if (provider !== "anthropic") throw new Error(privateText);
         return [{id: "claude-opus-5-5", label: "Claude Opus 5.5"}];
     };
     const {request, keyStore} = await listen(t, undefined, listModels);
     await keyStore.set("openai", privateText);
     await keyStore.set("anthropic", "synthetic-anthropic");
+    await keyStore.set("ollama", "synthetic-ollama");
     const response = await request("/ai-integration/models", "POST", {});
     assert.equal(response.status, 200);
     const result = await response.json();
@@ -98,6 +107,10 @@ test("a failed provider listing falls back independently without echoing its key
         efforts: ["low", "medium", "high", "xhigh", "max"], defaultEffort: "low"}]);
     assert.equal(typeof result.openai.error, "string");
     assert.deepEqual(result.anthropic, {models: [{id: "claude-opus-5-5", label: "Claude Opus 5.5"}]});
+    assert.deepEqual(result.ollama, {
+        models: [defaultModelEntry("ollama")],
+        error: "Could not load available models. Showing the default model.",
+    });
     assert.ok(!JSON.stringify(result).includes(privateText));
 });
 

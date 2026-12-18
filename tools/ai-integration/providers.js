@@ -5,13 +5,16 @@
 // https://platform.claude.com/docs/en/api/models/list
 // Effort: https://developers.openai.com/api/docs/guides/deployment-checklist
 // https://platform.claude.com/docs/en/build-with-claude/effort
+// Ollama Cloud: https://docs.ollama.com/cloud
 import {
   isAiSaveFilename, MAX_AI_SOURCE_BYTES, readAiEditSummary, readAiExplanation, readAiFiles, readAiTraceback, readAiWorkspaceEdit,
 } from "../../js/common/ai-integration-result.js";
 
 export const PROGRAM_LIMIT = MAX_AI_SOURCE_BYTES;
 export const PROMPT_LIMIT = 8 * 1024;
-export const PROVIDER_MODELS = Object.freeze({ openai: "gpt-6.2-sol", anthropic: "claude-sonnet-5-5" });
+export const PROVIDER_MODELS = Object.freeze({
+  openai: "gpt-6.2-sol", anthropic: "claude-sonnet-5-5", ollama: "gemma4:31b",
+});
 const CLAUDE_EFFORTS = Object.freeze(["low", "medium", "high", "xhigh", "max"]);
 const REASONING_EFFORTS = CLAUDE_EFFORTS;
 const OPTIONAL_REASONING_EFFORTS = Object.freeze(["none", ...REASONING_EFFORTS]);
@@ -36,6 +39,7 @@ const MODEL_PAGE_SIZE = 100;
 const MODEL_PAGE_LIMIT = 5;
 const encoder = new TextEncoder();
 const CLAUDE_MODEL_ID = /^claude-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const OLLAMA_MODEL_ID = /^(?:[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*(?::[a-z0-9][a-z0-9._-]*)?$/i;
 const SUMMARY_INSTRUCTION = "Write one or two concise sentences of plain text in summary. "
   + "Describe what you propose to change and why, grounded in the code edits or editor actions you return. "
   + "If you propose no changes or actions, say so.";
@@ -120,7 +124,7 @@ function fail(code, message, status) {
 
 export function validateProvider(provider) {
   if (typeof provider !== "string" || !Object.hasOwn(PROVIDER_MODELS, provider)) {
-    fail("invalid_provider", "Choose OpenAI or Anthropic.", 400);
+    fail("invalid_provider", "Choose OpenAI, Anthropic, or Ollama Cloud.", 400);
   }
 }
 
@@ -133,9 +137,10 @@ export function validateApiKey(apiKey) {
 export function resolveModel(provider, model) {
   validateProvider(provider);
   const selected = model === undefined ? PROVIDER_MODELS[provider] : model;
-  const valid = typeof selected === "string" && (provider === "openai"
-    ? OPENAI_COMPATIBLE_MODELS.includes(selected)
-    : selected.length <= 128 && CLAUDE_MODEL_ID.test(selected));
+  let valid;
+  if (provider === "openai") valid = OPENAI_COMPATIBLE_MODELS.includes(selected);
+  else if (provider === "ollama") valid = isOllamaModelId(selected);
+  else valid = typeof selected === "string" && selected.length <= 128 && CLAUDE_MODEL_ID.test(selected);
   if (!valid) fail("invalid_model", "Choose a supported model for this provider.", 400);
   return selected;
 }
@@ -151,7 +156,7 @@ export function resolveEffort(provider, model, effort) {
 }
 
 export function validateProgramInput(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) fail("invalid_provider", "Choose OpenAI or Anthropic.", 400);
+  if (!value || typeof value !== "object" || Array.isArray(value)) fail("invalid_provider", "Choose OpenAI, Anthropic, or Ollama Cloud.", 400);
   const model = resolveModel(value.provider, value.model);
   const effort = resolveEffort(value.provider, model, value.effort);
   const { apiKey, prompt, source, files, traceback, includeSummary } = value;
@@ -212,6 +217,22 @@ function requestFor({ provider, apiKey, prompt, source, files, traceback, includ
         input,
         max_output_tokens: outputTokens,
         text: { format: { type: "json_schema", name: schemaName, strict: true, schema } },
+      },
+    };
+  }
+  if (provider === "ollama") {
+    // Cloud does not enforce JSON schemas. Include the schema in the system message and validate the reply.
+    return {
+      url: "https://ollama.com/api/chat",
+      headers: { ...headers, Authorization: `Bearer ${apiKey}` },
+      body: {
+        model,
+        stream: false,
+        options: {num_predict: outputTokens},
+        messages: [
+          {role: "system", content: `${instructions} Return a JSON object matching this schema: ${JSON.stringify(schema)}`},
+          {role: "user", content: input},
+        ],
       },
     };
   }
@@ -309,6 +330,22 @@ function anthropicText(result) {
   return text[0];
 }
 
+function ollamaText(result) {
+  const {done, done_reason: reason, message} = result;
+  if (done === false || reason === "length") {
+    fail("provider_incomplete", "The AI response was incomplete. Try requesting a smaller change.", 502);
+  }
+  if (result.error || done !== true || reason !== "stop" || message?.role !== "assistant"
+      || typeof message.content !== "string" || (message.tool_calls !== undefined
+        && (!Array.isArray(message.tool_calls) || message.tool_calls.length !== 0))) invalidResponse();
+  const text = message.content.trim();
+  // Only accept a fence around a complete JSON response. Parsing still validates its contents.
+  const fenced = /^```(?:json)?[ \t]*\r?\n([\s\S]+)\r?\n```$/i.exec(text);
+  return fenced ? fenced[1] : text;
+}
+
+const READ_PROVIDER_TEXT = {openai: openaiText, anthropic: anthropicText, ollama: ollamaText};
+
 function readWorkspaceDecisions(value, files) {
   if (!Object.hasOwn(value, "files") || Object.keys(value).length !== 1) invalidResponse();
   const decisions = value.files;
@@ -397,9 +434,18 @@ function claudeFamily(model, apiKey) {
   return "Claude " + line.split("-").map(part => part[0].toUpperCase() + part.slice(1)).join(" ");
 }
 
+function isOllamaModelId(id) {
+  return typeof id === "string" && id.length <= 128 && OLLAMA_MODEL_ID.test(id);
+}
+
+function ollamaModelEntry(id) {
+  return {id, label: id, family: "Ollama Cloud", efforts: [], defaultEffort: null};
+}
+
 export function defaultModelEntry(provider) {
   validateProvider(provider);
   if (provider === "openai") return openaiModelEntry(PROVIDER_MODELS.openai);
+  if (provider === "ollama") return ollamaModelEntry(PROVIDER_MODELS.ollama);
   // Verified default-model capabilities, used only if live discovery failed.
   return {id: PROVIDER_MODELS.anthropic, label: "Claude Sonnet 5.5", family: "Claude Sonnet", efforts: [...CLAUDE_EFFORTS], defaultEffort: "high"};
 }
@@ -419,6 +465,26 @@ export async function listProviderModels({provider, apiKey}, {fetchImpl = fetch,
       const available = new Set(result.data.filter(model => typeof model?.id === "string").map(model => model.id));
       return OPENAI_COMPATIBLE_MODELS.filter(id => available.has(id) && !id.includes(apiKey))
         .map(openaiModelEntry);
+    }
+
+    if (provider === "ollama") {
+      const result = await fetchJson("https://ollama.com/api/tags", {
+        method: "GET", headers: {Accept: "application/json", Authorization: `Bearer ${apiKey}`},
+      }, {fetchImpl, signal: combined});
+      if (!Array.isArray(result.models)) invalidResponse();
+      if (result.models.length > MODEL_PAGE_SIZE * MODEL_PAGE_LIMIT) {
+        fail("provider_models_too_large", "The provider model list exceeded the demo's size limit.", 502);
+      }
+      const ids = new Set();
+      for (const model of result.models) {
+        const id = model?.model ?? model?.name;
+        if (Array.isArray(model?.capabilities) && model.capabilities.includes("completion")
+            && isOllamaModelId(id) && !id.includes(apiKey)) ids.add(id);
+      }
+      const available = [...ids];
+      const preferred = available.indexOf(PROVIDER_MODELS.ollama);
+      if (preferred > 0) available.unshift(...available.splice(preferred, 1));
+      return available.map(ollamaModelEntry);
     }
 
     const models = new Map();
@@ -470,7 +536,7 @@ export async function generateProgram(input, { fetchImpl = fetch, signal } = {})
     const result = await fetchJson(request.url, {
       method: "POST", headers: request.headers, body: JSON.stringify(request.body),
     }, {fetchImpl, signal: combined});
-    return parseProgram(input.provider === "openai" ? openaiText(result) : anthropicText(result), input);
+    return parseProgram(READ_PROVIDER_TEXT[input.provider](result), input);
   } catch (error) {
     requestFailure(error, signal, timeout);
   }

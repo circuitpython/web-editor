@@ -1,4 +1,4 @@
-const providers = ["openai", "anthropic"];
+import {AI_PROVIDERS, AI_PROVIDER_IDS as providers} from "./ai-providers.js";
 
 export function createAiIntegrationClient(hosted, {
     fetchImpl = fetch,
@@ -13,7 +13,7 @@ export function createAiIntegrationClient(hosted, {
         });
         const result = await response.json().catch(() => null);
         if (!response.ok) {
-            throw new Error(typeof result?.error === "string" ? result.error : "The AI request failed. Try again.");
+            throw Object.assign(new Error(typeof result?.error === "string" ? result.error : "The AI request failed. Try again."), {status: response.status});
         }
         return result;
     }
@@ -47,10 +47,20 @@ export function createAiIntegrationClient(hosted, {
 
         async models(signal) {
             if (!hosted) return request("/ai-integration/models", "POST", {}, signal);
+            signal?.throwIfAborted();
             const entries = await Promise.all(providers.map(async provider => {
                 const key = readKey(provider);
-                const models = key ? await request("/ai-integration/models", "POST", {provider}, signal, key) : null;
-                return [provider, models];
+                if (!key) return [provider, null];
+                try {
+                    return [provider, await request("/ai-integration/models", "POST", {provider}, signal, key)];
+                } catch (error) {
+                    signal?.throwIfAborted();
+                    if (error?.name === "AbortError") throw error;
+                    return [provider, {
+                        models: [], error: `Could not check ${AI_PROVIDERS[provider]} models.`,
+                        ...([401, 403].includes(error?.status) ? {errorCode: "provider_auth"} : {}),
+                    }];
+                }
             }));
             return Object.fromEntries(entries);
         },

@@ -3,6 +3,7 @@ import { lstat, mkdir, open, rename, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
+import { AI_PROVIDER_IDS } from "../../js/common/ai-providers.js";
 import { validateProvider, validateApiKey } from "./providers.js";
 
 const FILE_LIMIT = 4096;
@@ -56,7 +57,7 @@ export function createKeyStore({filePath = defaultKeyStorePath()} = {}) {
     const directory = dirname(filePath);
     const legacyFilePath = basename(filePath) === KEY_STORE_FILENAME
         ? join(directory, LEGACY_KEY_STORE_FILENAME) : null;
-    const flags = keys => ({openai: Object.hasOwn(keys, "openai"), anthropic: Object.hasOwn(keys, "anthropic")});
+    const flags = keys => Object.fromEntries(AI_PROVIDER_IDS.map(provider => [provider, Object.hasOwn(keys, provider)]));
 
     async function prepareDirectory(create = false) {
         if (create) await mkdir(directory, {recursive: true, mode: 0o700});
