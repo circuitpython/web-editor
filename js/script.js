@@ -35,6 +35,7 @@ import { setupPlotterChart } from "./common/plotter.js";
 import { mainContent, showEditor, showSerial, refitTerminal } from './layout.js';
 import { registerPWA } from "./common/pwa.js";
 import { createAiIntegrationPanel } from "./common/ai-integration.js";
+import { mountInlineTracebackActions } from "./common/serial-traceback-actions.js";
 import { mountAiIntegrationSettings } from "./common/ai-integration-settings.js";
 import { createAiIntegrationClient } from "./common/ai-integration-client.js";
 
@@ -1708,6 +1709,9 @@ document.addEventListener('DOMContentLoaded', async (event) => {
     applySettings();
     updateUIConnected(false);
     wireEmbeddedFooter({captureSource: captureEmbeddedAiSource, applyResult: applyAiResult,
+        mountSerialTracebacks(openExplanation) {
+            return mountInlineTracebackActions(state.terminal, openExplanation);
+        },
         mountControls(openHostedSettings) {
             openEmbeddedAiSettings = openHostedSettings;
             mountAiUndoButton();
@@ -1719,6 +1723,7 @@ document.addEventListener('DOMContentLoaded', async (event) => {
             captureSource: (_signal, includeOpenTabs) => captureAiSource(includeOpenTabs),
             applyResult: applyAiResult, openSettings: showEditorSettings, client: aiClient,
         });
+        mountInlineTracebackActions(state.terminal, aiIntegrationPanel.openTracebackExplanation);
         if (embeddedWifiEnabled()) mountEmbeddedWifiAi(aiClient, hostedBetaAi);
     }
     getConnectButtons().forEach((element) => {

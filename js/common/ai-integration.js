@@ -1,5 +1,6 @@
 import {mountAiPanel} from "../layout.js";
-import {MAX_AI_SOURCE_BYTES, readAiEdit, readAiFiles, readAiWorkspaceEdit} from "./ai-integration-result.js";
+import {MAX_AI_SOURCE_BYTES, readAiEdit, readAiExplanation, readAiFiles, readAiTraceback,
+    readAiWorkspaceEdit} from "./ai-integration-result.js";
 import {loadSetting, saveSetting} from "./utilities.js";
 
 // Local development helper. The server uses the provider keys saved in Settings.
@@ -8,6 +9,7 @@ const MODEL_FAMILIES = ["Claude Opus", "Claude Fable", "Claude Sonnet", "Claude 
 const EFFORT_LABELS = {
     none: "None", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max",
 };
+const TRACEBACK_PROMPT = "Explain this CircuitPython traceback and suggest next steps.";
 
 export function createAiIntegrationPanel({captureSource, applyResult, openSettings, client, mount = mountAiPanel, id = "ai-page"}) {
     const style = document.createElement("style");
@@ -27,6 +29,7 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
             font-size: .875rem; cursor: pointer;
         }
         .ai-integration-panel .ai-integration-scope :disabled { cursor: default; }
+        .ai-integration-panel .ai-integration-status { white-space: pre-wrap; overflow-wrap: anywhere; }
         .ai-integration-panel .ai-integration-choice {
             appearance: none; field-sizing: content; min-height: 2.75rem; min-width: 0; max-width: 100%;
             padding: .3rem .15rem; color: inherit; background: transparent; border: 0; border-radius: .2rem;
@@ -53,6 +56,19 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
         .ai-integration-panel button:disabled { opacity: .55; cursor: default; }
         .ai-integration-panel p { margin: 0; font-size: .875rem; line-height: 1.3; }
         .ai-integration-panel p:not(:empty) { margin-top: .4rem; }
+        .ai-traceback-explanation {
+            box-sizing: border-box; width: min(36rem, calc(100% - 1rem)); max-height: 85vh;
+            padding: 1rem; border: 2px solid #64338f; border-radius: 5px;
+            color: var(--editor-text-color, #ddd); background: var(--background-color, #333);
+        }
+        .ai-traceback-explanation::backdrop { background: rgba(0, 0, 0, .65); }
+        .ai-traceback-explanation h2 { margin: 0 0 .75rem; font-size: 1.25rem; }
+        .ai-traceback-explanation summary { cursor: pointer; }
+        .ai-traceback-explanation p, .ai-traceback-explanation pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+        .ai-traceback-explanation pre { margin: .5rem 0 0; max-height: min(9rem, 25vh); overflow: auto; }
+        .ai-traceback-explanation .ai-traceback-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+        .ai-traceback-explanation .ai-traceback-actions button { min-height: 2.75rem; margin: 0; }
+        .ai-traceback-explanation .ai-traceback-actions [hidden] { display: none; }
         @media (max-width: 767px) {
             .ai-integration-panel .ai-integration-content { padding: .5rem; }
             .ai-integration-panel textarea { height: 3.5rem; }
@@ -74,7 +90,7 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
                 <select class="ai-integration-choice" data-field="model" aria-label="Model" hidden></select>
                 <select class="ai-integration-choice" data-field="effort" aria-label="Effort" hidden></select>
                 <label class="ai-integration-scope">
-                    <input type="checkbox" data-field="open-tabs"> Open Python tabs
+                    <input type="checkbox" data-field="open-tabs"> Include open Python tab contents
                 </label>
                 <button class="purple-button" data-action="primary" type="button">
                     <i class="fa-solid" data-field="action-icon" aria-hidden="true" hidden></i>
@@ -96,6 +112,31 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
     const actionIcon = field("action-icon");
     const actionLabel = field("action-label");
     const modelsStatus = field("model-status");
+
+    const tracebackDialog = document.createElement("dialog");
+    tracebackDialog.className = "ai-traceback-explanation";
+    tracebackDialog.setAttribute("aria-labelledby", `${id}-traceback-title`);
+    tracebackDialog.innerHTML = `
+        <h2 id="${id}-traceback-title">Explain this traceback</h2>
+        <details>
+            <summary>Serial traceback</summary>
+            <pre data-field="traceback-text"></pre>
+        </details>
+        <p data-field="status" role="status"></p>
+        <div class="ai-traceback-actions">
+            <button class="purple-button" type="button" data-action="explain">Explain</button>
+            <button class="purple-button" type="button" data-action="settings" hidden>Open Settings</button>
+            <button class="purple-button" type="button" data-action="close" autofocus>Close</button>
+        </div>
+    `;
+    document.body.append(tracebackDialog);
+    const dialogTraceback = tracebackDialog.querySelector('[data-field="traceback-text"]');
+    const dialogStatus = tracebackDialog.querySelector('[data-field="status"]');
+    const dialogExplain = tracebackDialog.querySelector('[data-action="explain"]');
+    const dialogSettings = tracebackDialog.querySelector('[data-action="settings"]');
+    const dialogClose = tracebackDialog.querySelector('[data-action="close"]');
+    let explanation = null;
+
     let preferred = {provider: "openai", id: null};
     try {
         const savedModel = loadSetting("aiModel", null);
@@ -139,6 +180,12 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
         return model.efforts.includes(saved) ? saved : (model.defaultEffort ?? model.efforts[0]);
     }
 
+    function modelRequest(model, prompt) {
+        const selectedEffort = getEffort(model);
+        const effort = selectedEffort === model.defaultEffort ? undefined : selectedEffort;
+        return {provider: model.provider, model: model.id, effort, prompt};
+    }
+
     function render() {
         const model = getActiveModel();
         promptInput.readOnly = busy;
@@ -161,6 +208,7 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
         else if (!catalog) renderAction("Retry");
         else if (!catalog.openai && !catalog.anthropic) renderAction("Add API key");
         else renderAction("Open Settings");
+        renderTracebackExplanation();
     }
 
     function renderAction(label, icon) {
@@ -247,14 +295,15 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
         modelsStatus.textContent = messages.join(" ");
     }
 
-    async function refreshSettings() {
+    async function refreshSettings(signal) {
         modelCheck?.abort();
         const request = new AbortController();
         modelCheck = request;
+        const requestSignal = signal ? AbortSignal.any([request.signal, signal]) : request.signal;
         render();
         try {
-            const result = await client.models(request.signal);
-            if (modelCheck !== request) return;
+            const result = await client.models(requestSignal);
+            if (modelCheck !== request || requestSignal.aborted) return;
             const valid = result && Object.keys(PROVIDERS).every(provider => {
                 const entry = result[provider];
                 return entry === null || (Array.isArray(entry?.models) && entry.models.every(
@@ -263,7 +312,7 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
             });
             setCatalog(valid ? result : null);
         } catch {
-            if (modelCheck === request) setCatalog(null);
+            if (modelCheck === request && !requestSignal.aborted) setCatalog(null);
         } finally {
             if (modelCheck === request) {
                 modelCheck = null;
@@ -272,9 +321,110 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
         }
     }
 
+    function renderTracebackExplanation() {
+        if (!explanation || !tracebackDialog.open) return;
+        const model = getActiveModel();
+        const running = !!explanation.controller;
+        const waiting = !!modelCheck || running;
+        const unavailable = !!catalog && !model;
+        const hasResult = !!explanation.result;
+        dialogExplain.hidden = hasResult || (!waiting && unavailable);
+        dialogExplain.disabled = waiting;
+        dialogExplain.textContent = explanation.error ? "Retry" : "Explain";
+        dialogSettings.hidden = waiting || hasResult || (!!model && !explanation.error);
+        dialogClose.textContent = running ? "Cancel" : "Close";
+
+        let message = explanation.result || explanation.error;
+        if (!hasResult && modelCheck) message = "Checking models…";
+        else if (!hasResult && running) message = "Explaining the traceback…";
+        else if (!message && model) message = `Send this traceback to ${model.label} for an explanation.`;
+        else if (!message && unavailable) {
+            message = modelsStatus.textContent || "Add an API key in Settings to explain this traceback.";
+        } else if (!message) {
+            message = modelsStatus.textContent || "Select Explain to check available models and request an explanation.";
+        }
+        if (dialogStatus.textContent !== message) dialogStatus.textContent = message;
+    }
+
+    function openTracebackExplanation(text) {
+        if (explanation) return false;
+        let traceback;
+        try {
+            traceback = readAiTraceback(text);
+        } catch (error) {
+            status(error.message);
+            return false;
+        }
+        explanation = {text: traceback, controller: null, result: null, error: ""};
+        dialogTraceback.textContent = traceback;
+        dialogTraceback.closest("details").open = true;
+        tracebackDialog.showModal();
+        renderTracebackExplanation();
+        return true;
+    }
+
+    function closeTracebackExplanation() {
+        explanation?.controller?.abort();
+        explanation = null;
+        if (tracebackDialog.open) tracebackDialog.close();
+        dialogTraceback.textContent = "";
+        dialogStatus.textContent = "";
+    }
+
+    dialogExplain.addEventListener("click", async () => {
+        const current = explanation;
+        if (!current || current.controller || modelCheck) return;
+        const request = new AbortController();
+        current.controller = request;
+        current.error = "";
+        renderTracebackExplanation();
+        try {
+            if (!catalog) await refreshSettings(request.signal);
+            if (explanation !== current || request.signal.aborted) return;
+            const model = getActiveModel();
+            if (model) {
+                const input = {...modelRequest(model, TRACEBACK_PROMPT), traceback: current.text};
+                const result = await client.generate(input, request.signal);
+                current.result = readAiExplanation(result);
+            }
+        } catch (error) {
+            if (!request.signal.aborted) current.error = String(error.message || "Could not reach the AI endpoint.");
+        } finally {
+            current.controller = null;
+            if (explanation === current) {
+                renderTracebackExplanation();
+                if (current.result) dialogClose.focus();
+            }
+        }
+    });
+
+    dialogSettings.addEventListener("click", async () => {
+        const current = explanation;
+        if (!current || current.controller) return;
+        current.error = "";
+        // The standalone editor's Settings is a custom modal outside this native one.
+        tracebackDialog.close();
+        try {
+            await openSettings();
+        } catch (error) {
+            current.error = String(error.message || "Could not open Settings.");
+        }
+        if (explanation !== current) return;
+        tracebackDialog.showModal();
+        renderTracebackExplanation();
+        if (!modelCheck && !current.error) void refreshSettings();
+    });
+
+    dialogClose.addEventListener("click", closeTracebackExplanation);
+    tracebackDialog.addEventListener("cancel", event => {
+        event.preventDefault();
+        closeTracebackExplanation();
+    });
+
     function closeSession() {
         modelCheck?.abort();
         modelCheck = null;
+        closeTracebackExplanation();
         openTabsInput.checked = false;
         cancelPending();
     }
@@ -290,8 +440,7 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
         const requestController = new AbortController();
         controller = requestController;
         const includeOpenTabs = openTabsInput.checked;
-        const selectedEffort = getEffort(model);
-        const effort = selectedEffort === model.defaultEffort ? undefined : selectedEffort;
+        const request = modelRequest(model, prompt);
         busy = true;
         status(`Working with ${model.label}…`);
         render();
@@ -308,8 +457,7 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
                 }
                 input = {source: captured.source};
             }
-            const result = await client.generate({provider: model.provider, model: model.id, effort, prompt,
-                ...input}, requestController.signal);
+            const result = await client.generate({...request, ...input}, requestController.signal);
             if (ticket !== generation || requestController.signal.aborted) return;
             const edit = includeOpenTabs ? readAiWorkspaceEdit(result, input.files) : readAiEdit(result);
             const message = await applyResult(captured.snapshot, edit, requestController.signal);
@@ -355,5 +503,5 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
     window.addEventListener("pagehide", closeSession);
     render();
     mount(panel, refreshSettings);
-    return {refreshSettings, closeSession};
+    return {refreshSettings, closeSession, openTracebackExplanation};
 }

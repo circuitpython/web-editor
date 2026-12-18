@@ -1,6 +1,8 @@
 const INVALID_FILENAME_CHARACTERS = /[<>:"/\\|?*\p{Cc}\p{Cf}]/u;
 const RESERVED_DEVICE_NAME = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])$/i;
 export const MAX_AI_SOURCE_BYTES = 64 * 1024;
+export const MAX_AI_TRACEBACK_BYTES = 16 * 1024;
+const MAX_AI_EXPLANATION_BYTES = 16 * 1024;
 const MAX_AI_FILES = 16;
 const MAX_AI_PATH_BYTES = 1024;
 
@@ -31,6 +33,26 @@ export function readAiEdit(result) {
 function hasFields(value, fields) {
     return value && typeof value === "object" && !Array.isArray(value)
         && Object.keys(value).length === fields.length && fields.every(field => Object.hasOwn(value, field));
+}
+
+export function readAiTraceback(text) {
+    if (typeof text !== "string" || !text.trim()) {
+        throw new Error("The traceback is missing or invalid.");
+    }
+    if (new TextEncoder().encode(text).byteLength > MAX_AI_TRACEBACK_BYTES) {
+        throw new RangeError("The traceback exceeds the 16 KiB limit.");
+    }
+    return text;
+}
+
+export function readAiExplanation(result) {
+    if (!hasFields(result, ["explanation"]) || typeof result.explanation !== "string" || !result.explanation.trim()) {
+        throw new Error("The provider returned an invalid traceback explanation.");
+    }
+    if (new TextEncoder().encode(result.explanation).byteLength > MAX_AI_EXPLANATION_BYTES) {
+        throw new RangeError("The traceback explanation exceeds 16 KiB.");
+    }
+    return result.explanation;
 }
 
 export function readAiFiles(files) {

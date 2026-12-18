@@ -1,13 +1,24 @@
-import {MAX_AI_SOURCE_BYTES, readAiEdit, readAiFiles, readAiWorkspaceEdit} from "./ai-integration-result.js";
+import {MAX_AI_SOURCE_BYTES, readAiEdit, readAiFiles, readAiTraceback, readAiWorkspaceEdit} from "./ai-integration-result.js";
 
 export const CONNECT_EMBEDDED_AI = "circuitpython:connect-embedded-ai";
 
 // Each port belongs to one board document. Provider requests stay in the hosted page.
-export function connectEmbeddedAiEditor(port, {onPanelBounds} = {}) {
+export function connectEmbeddedAiEditor(port, {onPanelBounds, onTracebackExplain} = {}) {
     let closed = false;
     const pending = new Map();
     port.onmessage = ({data}) => {
         if (closed) return;
+        if (data?.type === "traceback-explain") {
+            let text;
+            try {
+                text = readAiTraceback(data.traceback);
+            } catch {
+                return;
+            }
+            // The board can open a review dialog. Only a hosted control can submit the request.
+            onTracebackExplain?.(text);
+            return;
+        }
         if (data?.type !== "panel-bounds") {
             pending.get(data?.id)?.(data);
             return;

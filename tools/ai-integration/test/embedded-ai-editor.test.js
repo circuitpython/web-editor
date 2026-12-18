@@ -121,3 +121,26 @@ test("the hosted panel receives only valid geometry from its board session", asy
     editor.close();
     await closed.promise;
 });
+
+
+test("the board bridge accepts only bounded tracebacks for the explanation popup", async t => {
+    const {port1, port2} = new MessageChannel();
+    const explanations = [];
+    const editor = connectEmbeddedAiEditor(port1, {onTracebackExplain: text => explanations.push(text)});
+    const stop = serveEmbeddedAiEditor(port2, {
+        captureSource: captureText("print('snapshot test')"),
+        applyResult: () => assert.fail("Opening a traceback explanation must not apply an edit"),
+    });
+    t.after(() => {
+        editor.close();
+        stop();
+    });
+
+    const traceback = "Traceback (most recent call last):\n  File \"code.py\", line 1, in <module>\nImportError: no module named sensors";
+    port2.postMessage({type: "traceback-explain", traceback});
+    port2.postMessage({type: "traceback-explain", traceback: " \n"});
+    port2.postMessage({type: "traceback-explain", traceback: "x".repeat(16 * 1024 + 1)});
+    port2.postMessage({type: "traceback-explain", traceback: {text: traceback}});
+    await editor.capture(new AbortController().signal);
+    assert.deepEqual(explanations, [traceback]);
+});
