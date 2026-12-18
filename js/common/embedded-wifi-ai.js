@@ -26,13 +26,26 @@ export function mountEmbeddedWifiAi(client, hosted) {
     let panelBounds = null;
     let settingsLoaded = false;
     let panel;
+    let contentParts;
     const frameObserver = new ResizeObserver(updatePanel);
+    const contentObserver = new ResizeObserver(publishPanelHeight);
+
+    function publishPanelHeight() {
+        if (!editor || panel.hidden) return;
+        // Measure the intrinsic body and feedback, rather than the viewport
+        // or its scrollHeight, so the panel shrinks when content clears.
+        let height = 0;
+        for (const part of contentParts) height += part.getBoundingClientRect().height;
+        editor.setPanelHeight(height);
+    }
 
     function updatePanel() {
         const clipped = fitPanelToFrame(panelBounds, frame);
+        const opening = panel.hidden && !!clipped;
         sidebar.hidden = panel.hidden = !clipped;
         if (!clipped) return;
         for (const [edge, value] of Object.entries(clipped)) sidebar.style[edge] = `${value}px`;
+        if (opening) publishPanelHeight();
         if (!settingsLoaded) {
             settingsLoaded = true;
             ai.refreshSettings();
@@ -62,6 +75,8 @@ export function mountEmbeddedWifiAi(client, hosted) {
         mount(element) {
             panel = element;
             sidebar.append(panel);
+            contentParts = panel.querySelectorAll(".ai-integration-body, .ai-integration-status-bar");
+            for (const part of contentParts) contentObserver.observe(part, {box: "border-box"});
         },
         async captureSource(signal, includeOpenTabs) {
             const target = editor;
@@ -73,6 +88,10 @@ export function mountEmbeddedWifiAi(client, hosted) {
         applyResult({target, snapshot}, edit, signal) {
             if (target !== editor) throw new Error("The board changed while the AI was working.");
             return target.apply(snapshot, edit, signal);
+        },
+        moveHistory(direction, signal) {
+            if (!editor) throw new Error("Connect a Wi-Fi board first.");
+            return editor.moveHistory(direction, signal);
         },
     });
 

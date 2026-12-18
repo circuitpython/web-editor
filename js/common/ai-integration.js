@@ -1,5 +1,5 @@
 import {mountAiPanel} from "../layout.js";
-import {MAX_AI_SOURCE_BYTES, readAiEdit, readAiExplanation, readAiFiles, readAiTraceback,
+import {MAX_AI_SOURCE_BYTES, readAiEdit, readAiEditSummary, readAiExplanation, readAiFiles, readAiTraceback,
     readAiWorkspaceEdit} from "./ai-integration-result.js";
 import {loadSetting, saveSetting} from "./utilities.js";
 
@@ -11,16 +11,20 @@ const EFFORT_LABELS = {
 };
 const TRACEBACK_PROMPT = "Explain this CircuitPython traceback and suggest next steps.";
 
-export function createAiIntegrationPanel({captureSource, applyResult, openSettings, client, mount = mountAiPanel, id = "ai-page"}) {
+export function createAiIntegrationPanel({
+    captureSource, applyResult, moveHistory, openSettings, client, mount = mountAiPanel, id = "ai-page",
+}) {
     const style = document.createElement("style");
     style.id = "ai-integration-panel-styles";
     style.textContent = `
         .ai-integration-panel {
             --ai-integration-link-accent: #c7a4f3;
+            flex-direction: column; min-width: 0;
             color: var(--editor-text-color, #ddd); background: var(--background-color, #333);
         }
         .theme-light .ai-integration-panel { --ai-integration-link-accent: #64338f; }
-        .ai-integration-panel .ai-integration-content { flex: 1; min-height: 0; overflow: auto; padding: .65rem; }
+        .ai-integration-panel .ai-integration-content { flex: 1 1 auto; min-height: 0; overflow: auto; }
+        .ai-integration-panel .ai-integration-body { padding: .65rem; }
         .ai-integration-panel .ai-integration-controls {
             display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; margin-top: .4rem;
         }
@@ -55,23 +59,41 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
         .ai-integration-panel .ai-integration-controls [hidden] { display: none; }
         .ai-integration-panel button:disabled { opacity: .55; cursor: default; }
         .ai-integration-panel p { margin: 0; font-size: .875rem; line-height: 1.3; }
-        .ai-integration-panel p:not(:empty) { margin-top: .4rem; }
-        .ai-traceback-explanation {
+        .ai-integration-panel [data-field="model-status"]:not(:empty) { margin-top: .4rem; }
+        .ai-integration-status-bar {
+            display: flex; flex: 0 0 auto; align-items: center; gap: .45rem;
+            border-top: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+            padding: .3rem .65rem;
+        }
+        .ai-integration-status-bar[hidden], .ai-integration-status-bar [hidden] { display: none; }
+        .ai-integration-feedback { flex: 1; min-width: 0; max-height: 3.5rem; overflow: auto; }
+        .ai-integration-feedback p:not(:empty) + p:not(:empty) { margin-top: .2rem; }
+        .ai-integration-status-bar .purple-button {
+            flex: none; margin: 0 0 0 auto; min-height: 1.8rem; padding: .2rem .5rem; font-size: .875rem;
+        }
+        .ai-integration-dialog {
             box-sizing: border-box; width: min(36rem, calc(100% - 1rem)); max-height: 85vh;
             padding: 1rem; border: 2px solid #64338f; border-radius: 5px;
             color: var(--editor-text-color, #ddd); background: var(--background-color, #333);
         }
-        .ai-traceback-explanation::backdrop { background: rgba(0, 0, 0, .65); }
-        .ai-traceback-explanation h2 { margin: 0 0 .75rem; font-size: 1.25rem; }
+        .ai-integration-dialog::backdrop { background: rgba(0, 0, 0, .65); }
+        .ai-integration-dialog h2 { margin: 0 0 .75rem; font-size: 1.25rem; }
+        .ai-integration-dialog .ai-integration-dialog-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+        .ai-integration-dialog .ai-integration-dialog-actions button { min-height: 2.75rem; margin: 0; }
+        .ai-integration-dialog .ai-integration-dialog-actions [hidden] { display: none; }
+        .ai-integration-history-dialog ol { max-height: 50vh; overflow: auto; padding-inline-start: 1.5rem; }
+        .ai-integration-history-dialog li, .ai-integration-history-dialog p { overflow-wrap: anywhere; white-space: pre-wrap; }
+        .ai-integration-history-dialog li + li { margin-top: .35rem; }
+        .ai-integration-history-dialog p:empty { margin: 0; }
         .ai-traceback-explanation summary { cursor: pointer; }
         .ai-traceback-explanation p, .ai-traceback-explanation pre { white-space: pre-wrap; overflow-wrap: anywhere; }
         .ai-traceback-explanation pre { margin: .5rem 0 0; max-height: min(9rem, 25vh); overflow: auto; }
-        .ai-traceback-explanation .ai-traceback-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
-        .ai-traceback-explanation .ai-traceback-actions button { min-height: 2.75rem; margin: 0; }
-        .ai-traceback-explanation .ai-traceback-actions [hidden] { display: none; }
         @media (max-width: 767px) {
-            .ai-integration-panel .ai-integration-content { padding: .5rem; }
+            .ai-integration-panel .ai-integration-body { padding: .5rem; }
             .ai-integration-panel textarea { height: 3.5rem; }
+        }
+        @media (pointer: coarse) {
+            .ai-integration-status-bar .purple-button { min-height: 2.75rem; }
         }
     `;
     if (!document.getElementById(style.id)) document.head.append(style);
@@ -84,24 +106,34 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
     // Only this fixed template uses HTML. All generated code and messages are text.
     panel.innerHTML = `
         <div class="ai-integration-content">
-            <textarea data-field="prompt" rows="3" aria-label="Describe a code change"
-                placeholder="Describe a code change…"></textarea>
-            <div class="ai-integration-controls">
-                <select class="ai-integration-choice" data-field="model" aria-label="Model" hidden></select>
-                <select class="ai-integration-choice" data-field="effort" aria-label="Effort" hidden></select>
-                <label class="ai-integration-scope">
-                    <input type="checkbox" data-field="open-tabs"> Include open Python tab contents
-                </label>
-                <button class="purple-button" data-action="primary" type="button">
-                    <i class="fa-solid" data-field="action-icon" aria-hidden="true" hidden></i>
-                    <span data-field="action-label">Apply</span>
-                </button>
+            <div class="ai-integration-body">
+                <textarea data-field="prompt" rows="3" aria-label="Describe a code change"
+                    placeholder="Describe a code change…"></textarea>
+                <div class="ai-integration-controls">
+                    <select class="ai-integration-choice" data-field="model" aria-label="Model" hidden></select>
+                    <select class="ai-integration-choice" data-field="effort" aria-label="Effort" hidden></select>
+                    <label class="ai-integration-scope">
+                        <input type="checkbox" data-field="open-tabs"> Include open Python tab contents
+                    </label>
+                    <button class="purple-button" data-action="primary" type="button">
+                        <i class="fa-solid" data-field="action-icon" aria-hidden="true" hidden></i>
+                        <span data-field="action-label">Apply</span>
+                    </button>
+                </div>
+                <p data-field="model-status" role="status"></p>
             </div>
-            <p data-field="model-status" role="status"></p>
-            <p class="ai-integration-status" data-field="status" role="status"></p>
+        </div>
+        <div class="ai-integration-status-bar" hidden>
+            <div class="ai-integration-feedback">
+                <p class="ai-integration-status" data-field="status" role="status"></p>
+                <p class="ai-integration-status" data-field="summary" role="status" hidden></p>
+            </div>
+            <button class="purple-button" type="button" data-action="open-ai-history" aria-haspopup="dialog"
+                aria-controls="${id}-history" hidden>History</button>
         </div>
     `;
     const field = name => panel.querySelector(`[data-field="${name}"]`);
+    const content = panel.querySelector(".ai-integration-content");
     const promptInput = field("prompt");
     const modelInput = field("model");
     const effortInput = field("effort");
@@ -112,9 +144,36 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
     const actionIcon = field("action-icon");
     const actionLabel = field("action-label");
     const modelsStatus = field("model-status");
+    const editStatus = field("status");
+    const editSummary = field("summary");
+    const statusBar = panel.querySelector(".ai-integration-status-bar");
+    const feedback = panel.querySelector(".ai-integration-feedback");
+    const historyButton = panel.querySelector('[data-action="open-ai-history"]');
+
+    const historyDialog = document.createElement("dialog");
+    historyDialog.id = `${id}-history`;
+    historyDialog.className = "ai-integration-dialog ai-integration-history-dialog";
+    historyDialog.dataset.field = "history";
+    historyDialog.setAttribute("aria-labelledby", `${id}-history-title`);
+    historyDialog.innerHTML = `
+        <h2 id="${id}-history-title">AI edit history</h2>
+        <ol data-field="history-entries" tabindex="0"></ol>
+        <p data-field="history-status" role="status"></p>
+        <div class="ai-integration-dialog-actions">
+            <button type="button" class="purple-button" data-action="undo-ai-edit" aria-label="Undo AI edit">Undo</button>
+            <button type="button" class="purple-button" data-action="redo-ai-edit" aria-label="Redo AI edit">Redo</button>
+            <button type="button" class="purple-button" data-action="close-ai-history" autofocus>Close</button>
+        </div>
+    `;
+    document.body.append(historyDialog);
+    const historyEntries = historyDialog.querySelector('[data-field="history-entries"]');
+    const historyStatus = historyDialog.querySelector('[data-field="history-status"]');
+    const undoEdit = historyDialog.querySelector('[data-action="undo-ai-edit"]');
+    const redoEdit = historyDialog.querySelector('[data-action="redo-ai-edit"]');
+    const closeHistory = historyDialog.querySelector('[data-action="close-ai-history"]');
 
     const tracebackDialog = document.createElement("dialog");
-    tracebackDialog.className = "ai-traceback-explanation";
+    tracebackDialog.className = "ai-integration-dialog ai-traceback-explanation";
     tracebackDialog.setAttribute("aria-labelledby", `${id}-traceback-title`);
     tracebackDialog.innerHTML = `
         <h2 id="${id}-traceback-title">Explain this traceback</h2>
@@ -123,7 +182,7 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
             <pre data-field="traceback-text"></pre>
         </details>
         <p data-field="status" role="status"></p>
-        <div class="ai-traceback-actions">
+        <div class="ai-integration-dialog-actions">
             <button class="purple-button" type="button" data-action="explain">Explain</button>
             <button class="purple-button" type="button" data-action="settings" hidden>Open Settings</button>
             <button class="purple-button" type="button" data-action="close" autofocus>Close</button>
@@ -164,9 +223,50 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
     let controller = null;
     let busy = false;
     let settingsOpening = false;
+    let history = {entries: [], position: 0};
+    let historyRequest = null;
+    const historySummaries = new Map();
+
+    function updateStatusBar() {
+        statusBar.hidden = historyButton.hidden && !editStatus.textContent && editSummary.hidden;
+    }
 
     function status(message) {
-        field("status").textContent = message;
+        editStatus.textContent = message;
+        feedback.scrollTop = 0;
+        updateStatusBar();
+        if (busy) {
+            const clipped = primaryAction.getBoundingClientRect().bottom - content.getBoundingClientRect().bottom;
+            if (clipped > 0) content.scrollTop += clipped;
+        }
+    }
+
+    function setSummary(message = "") {
+        editSummary.hidden = !message;
+        editSummary.textContent = message;
+        updateStatusBar();
+    }
+
+    function updateHistory(nextHistory, entryId, summary) {
+        if (!moveHistory || !nextHistory) return;
+        history = nextHistory;
+        const retained = new Set(history.entries.map(entry => entry.id));
+        for (const id of historySummaries.keys()) {
+            if (!retained.has(id)) historySummaries.delete(id);
+        }
+        if (summary && retained.has(entryId)) historySummaries.set(entryId, summary);
+        historyEntries.replaceChildren(...history.entries.map(({id, message}, index) => {
+            const item = document.createElement("li");
+            const undone = index >= history.position;
+            item.dataset.entryId = id;
+            item.toggleAttribute("data-undone", undone);
+            item.textContent = historySummaries.get(id) || message;
+            if (undone) item.textContent += " (Undone)";
+            return item;
+        }));
+        historyButton.hidden = history.entries.length === 0;
+        if (historyButton.hidden && historyDialog.open) historyDialog.close();
+        updateStatusBar();
     }
 
     function getActiveModel() {
@@ -188,26 +288,30 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
 
     function render() {
         const model = getActiveModel();
-        promptInput.readOnly = busy;
-        openTabsInput.disabled = busy;
+        const movingHistory = !!historyRequest;
+        promptInput.readOnly = busy || movingHistory;
+        openTabsInput.disabled = busy || movingHistory;
         modelInput.hidden = !model;
-        modelInput.disabled = choices.length < 2 || !!modelCheck;
+        modelInput.disabled = choices.length < 2 || !!modelCheck || movingHistory;
         modelInput.value = model?.value ?? "";
         modelInput.title = model?.label ?? "";
         effortInput.hidden = !model?.efforts.length;
-        effortInput.disabled = model?.efforts.length === 1 || busy || !!modelCheck;
+        effortInput.disabled = model?.efforts.length === 1 || busy || !!modelCheck || movingHistory;
         if (model?.efforts.length) {
             const options = model.efforts.map(level => new Option(EFFORT_LABELS[level], level));
             effortInput.replaceChildren(...options);
             effortInput.value = getEffort(model);
         }
-        primaryAction.disabled = !busy && (!!modelCheck || settingsOpening);
+        primaryAction.disabled = movingHistory || (!busy && (!!modelCheck || settingsOpening));
         if (busy) renderAction("Stop", "fa-stop");
         else if (modelCheck) renderAction("Checking models…");
         else if (model) renderAction("Apply", "fa-arrow-up");
         else if (!catalog) renderAction("Retry");
         else if (!catalog.openai && !catalog.anthropic) renderAction("Add API key");
         else renderAction("Open Settings");
+        historyButton.disabled = busy || settingsOpening;
+        undoEdit.disabled = busy || movingHistory || history.position === 0;
+        redoEdit.disabled = busy || movingHistory || history.position === history.entries.length;
         renderTracebackExplanation();
     }
 
@@ -225,6 +329,7 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
         generation++;
         controller?.abort();
         controller = null;
+        if (busy) setSummary();
         busy = false;
         status(message);
         render();
@@ -421,11 +526,22 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
         closeTracebackExplanation();
     });
 
+    function clearEditHistory() {
+        historyRequest?.abort();
+        historyRequest = null;
+        updateHistory({entries: [], position: 0});
+        historyStatus.textContent = "";
+        setSummary();
+        if (!busy) status("");
+        render();
+    }
+
     function closeSession() {
         modelCheck?.abort();
         modelCheck = null;
         closeTracebackExplanation();
         openTabsInput.checked = false;
+        clearEditHistory();
         cancelPending();
     }
 
@@ -436,14 +552,16 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
             return;
         }
         cancelPending();
+        setSummary();
+        historyStatus.textContent = "";
         const ticket = generation;
         const requestController = new AbortController();
         controller = requestController;
         const includeOpenTabs = openTabsInput.checked;
         const request = modelRequest(model, prompt);
         busy = true;
-        status(`Working with ${model.label}…`);
         render();
+        status(includeOpenTabs ? "Reading open Python tabs…" : "Reading the active Python tab…");
         try {
             const captured = await captureSource(requestController.signal, includeOpenTabs);
             if (ticket !== generation || requestController.signal.aborted) return;
@@ -457,11 +575,21 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
                 }
                 input = {source: captured.source};
             }
-            const result = await client.generate({...request, ...input}, requestController.signal);
+            status(`Waiting for ${model.label}…`);
+            const pending = client.generate({...request, ...input, includeSummary: true}, requestController.signal);
+            promptInput.value = "";
+            const result = await pending;
             if (ticket !== generation || requestController.signal.aborted) return;
-            const edit = includeOpenTabs ? readAiWorkspaceEdit(result, input.files) : readAiEdit(result);
-            const message = await applyResult(captured.snapshot, edit, requestController.signal);
-            if (ticket === generation && !requestController.signal.aborted) status(message);
+            const {summary, ...rawEdit} = result ?? {};
+            const edit = includeOpenTabs ? readAiWorkspaceEdit(rawEdit, input.files) : readAiEdit(rawEdit);
+            const summaryText = readAiEditSummary({summary});
+            status("Applying changes…");
+            const outcome = await applyResult(captured.snapshot, edit, requestController.signal);
+            if (ticket !== generation || requestController.signal.aborted) return;
+            status(typeof outcome === "string" ? outcome : outcome?.message ?? "");
+            const changed = outcome?.changed === true;
+            if (changed) setSummary(summaryText);
+            updateHistory(outcome?.history, outcome?.entryId, changed ? summaryText : "");
         } catch (error) {
             if (ticket === generation && !requestController.signal.aborted) {
                 status(String(error.message || "Could not reach the AI endpoint."));
@@ -475,6 +603,46 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
         }
     }
 
+    function showHistoryStatus(message) {
+        historyStatus.textContent = message;
+        status(message);
+    }
+
+    async function moveEditHistory(direction, action, otherAction) {
+        if (action.disabled || !moveHistory) return;
+        const restoreFocus = document.activeElement === action;
+        const request = new AbortController();
+        historyRequest = request;
+        setSummary();
+        showHistoryStatus(direction === "undo" ? "Undoing AI edit…" : "Redoing AI edit…");
+        render();
+        try {
+            const outcome = await moveHistory(direction, request.signal);
+            if (historyRequest !== request || request.signal.aborted) return;
+            updateHistory(outcome?.history);
+            showHistoryStatus(outcome?.message ?? "");
+        } catch (error) {
+            if (historyRequest === request && !request.signal.aborted) {
+                showHistoryStatus(String(error.message || "Could not change the AI edit history."));
+            }
+        } finally {
+            if (historyRequest === request) {
+                historyRequest = null;
+                render();
+                if (historyDialog.open && restoreFocus && document.activeElement === document.body) {
+                    (action.disabled ? otherAction : action).focus({preventScroll: true});
+                }
+            }
+        }
+    }
+
+    historyButton.addEventListener("click", () => {
+        if (!historyDialog.open && history.entries.length) historyDialog.showModal();
+    });
+    closeHistory.addEventListener("click", () => historyDialog.close());
+    undoEdit.addEventListener("click", () => void moveEditHistory("undo", undoEdit, redoEdit));
+    redoEdit.addEventListener("click", () => void moveEditHistory("redo", redoEdit, undoEdit));
+
     async function openKeySettings() {
         settingsOpening = true;
         render();
@@ -484,6 +652,7 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
     }
 
     primaryAction.addEventListener("click", () => {
+        if (historyRequest) return;
         if (busy) cancelPending("Generation stopped.");
         else if (!modelCheck && !settingsOpening) {
             const model = getActiveModel();
@@ -494,7 +663,7 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
     });
     promptInput.addEventListener("keydown", event => {
         if (event.key !== "Enter" || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey
-                || event.isComposing || event.keyCode === 229 || busy || modelCheck || settingsOpening) return;
+                || event.isComposing || event.keyCode === 229 || busy || historyRequest || modelCheck || settingsOpening) return;
         const model = getActiveModel();
         if (!model) return;
         event.preventDefault();
@@ -503,5 +672,5 @@ export function createAiIntegrationPanel({captureSource, applyResult, openSettin
     window.addEventListener("pagehide", closeSession);
     render();
     mount(panel, refreshSettings);
-    return {refreshSettings, closeSession, openTracebackExplanation};
+    return {refreshSettings, closeSession, clearEditHistory, openTracebackExplanation};
 }

@@ -128,9 +128,9 @@ test("local generation forwards open tabs and rejects a second source mode", asy
     const input = {provider: "openai", prompt: "Update open tabs", files};
     const edits = {edits: [{id: "2", source: "value = 1"}]};
     const key = "local-test-key";
+    const summary = "Set the value in helpers.py.";
     const generate = t.mock.fn(async generation => {
-        assert.deepEqual(generation, {...input, apiKey: key});
-        return edits;
+        return generation.includeSummary ? {...edits, summary} : edits;
     });
     const {request, keyStore} = await listen(t, generate);
     await keyStore.set("openai", key);
@@ -138,7 +138,13 @@ test("local generation forwards open tabs and rejects a second source mode", asy
     assert.equal(valid.status, 200);
     assert.deepEqual(await valid.json(), edits);
     assert.equal((await request("/ai-integration", "POST", {...input, source: ""})).status, 400);
-    assert.equal(generate.mock.callCount(), 1);
+    const optedIn = await request("/ai-integration", "POST", {...input, includeSummary: true});
+    assert.equal(optedIn.status, 200);
+    assert.deepEqual(await optedIn.json(), {...edits, summary});
+    assert.equal((await request("/ai-integration", "POST", {...input, includeSummary: "true"})).status, 400);
+    assert.deepEqual(generate.mock.calls.map(call => call.arguments[0]), [
+        {...input, apiKey: key}, {...input, includeSummary: true, apiKey: key},
+    ]);
 });
 
 test("local generation resolves the saved key for a traceback", async t => {

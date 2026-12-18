@@ -94,20 +94,26 @@ test("hosted body and input validation reject unsafe/oversized input before prov
 });
 
 test("hosted generation forwards open tabs and rejects a second source mode", async () => {
-    let calls = 0;
+    const calls = [];
     const files = [{id: "1", path: "/code.py", source: "import helpers"}, {id: "2", path: "/helpers.py", source: ""}];
     const input = {provider: "openai", prompt: "Update open tabs", files};
     const edits = {edits: [{id: "2", source: "value = 1"}]};
+    const summary = "Set the value in helpers.py.";
     const handler = createHostedAiHandler({generate: async generation => {
-        calls++;
-        assert.deepEqual(generation, {...input, apiKey: KEY});
-        return edits;
+        calls.push(generation);
+        return generation.includeSummary ? {...edits, summary} : edits;
     }});
     const valid = await handler(request("/ai-integration", input));
     assert.equal(valid.status, 200);
     assert.deepEqual(await valid.json(), edits);
     assert.equal((await handler(request("/ai-integration", {...input, source: ""}))).status, 400);
-    assert.equal(calls, 1);
+    const optedIn = await handler(request("/ai-integration", {...input, includeSummary: true}));
+    assert.equal(optedIn.status, 200);
+    assert.deepEqual(await optedIn.json(), {...edits, summary});
+    assert.equal((await handler(request("/ai-integration", {...input, includeSummary: "true"}))).status, 400);
+    assert.deepEqual(calls, [
+        {...input, apiKey: KEY}, {...input, includeSummary: true, apiKey: KEY},
+    ]);
 });
 
 test("hosted generation forwards a traceback", async () => {

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {once} from "node:events";
 import {MessageChannel} from "node:worker_threads";
 import {connectEmbeddedAiEditor, serveEmbeddedAiEditor} from "../../../js/common/embedded-ai-editor.js";
 
@@ -24,7 +25,7 @@ test("an AI edit can use its own board snapshot once", async t => {
     const alpha = connectBoard(t, captureText("print('Alpha')"), () => assert.fail("Alpha should stay unchanged"));
     const bravo = connectBoard(t, captureText("print('Bravo')"), (snapshot, edit) => {
         calls.push({snapshot, edit});
-        return "Updated Bravo";
+        return {message: "Updated Bravo", changed: true};
     });
     const {signal} = new AbortController();
     const first = await alpha.capture(signal);
@@ -32,9 +33,27 @@ test("an AI edit can use its own board snapshot once", async t => {
     const edit = {source: "print('Updated')", format: false, saveAs: null};
 
     await assert.rejects(bravo.apply(first.snapshot, edit, signal), /board editor changed/i);
-    assert.equal(await bravo.apply(second.snapshot, edit, signal), "Updated Bravo");
+    assert.deepEqual(await bravo.apply(second.snapshot, edit, signal), {message: "Updated Bravo", changed: true});
     await assert.rejects(bravo.apply(second.snapshot, edit, signal), /board editor changed/i);
     assert.deepEqual(calls, [{snapshot: {source: second.source}, edit}]);
+});
+
+test("a legacy hosted editor still receives a plain status message", async t => {
+    const {port1, port2} = new MessageChannel();
+    const stop = serveEmbeddedAiEditor(port2, {
+        captureSource: captureText("print('Alpha')"),
+        applyResult: () => ({message: "Updated Alpha", changed: true}),
+    });
+    t.after(() => {
+        port1.close();
+        stop();
+    });
+
+    port1.postMessage({id: "capture", type: "capture"});
+    const [{value: {snapshot}}] = await once(port1, "message");
+    port1.postMessage({id: "apply", type: "apply", snapshot, edit: {source: "print('Updated')"}});
+    const [response] = await once(port1, "message");
+    assert.deepEqual(response, {id: "apply", value: "Updated Alpha"});
 });
 
 test("closing a connection cancels an edit in the previous board", async t => {
@@ -143,4 +162,32 @@ test("the board bridge accepts only bounded tracebacks for the explanation popup
     port2.postMessage({type: "traceback-explain", traceback: {text: traceback}});
     await editor.capture(new AbortController().signal);
     assert.deepEqual(explanations, [traceback]);
+});
+
+
+test("hosted content can grow or shrink the default board panel height within a safe range", async t => {
+    const {port1, port2} = new MessageChannel();
+    const heights = [];
+    const editor = connectEmbeddedAiEditor(port1);
+    const stop = serveEmbeddedAiEditor(port2, {
+        captureSource: captureText("print('Hello')"),
+        applyResult: () => assert.fail("Sizing the panel must not start an edit"),
+    }, {onPanelHeight: height => heights.push(height)});
+    t.after(() => {
+        editor.close();
+        stop();
+    });
+
+    editor.setPanelHeight(219.3);
+    editor.setPanelHeight(219.9);
+    editor.setPanelHeight(110);
+    editor.setPanelHeight(10000);
+    editor.setPanelHeight(0);
+    editor.setPanelHeight(Infinity);
+    for (const height of ["120", -1, 3.5, Infinity, 10000]) {
+        port1.postMessage({type: "panel-height", height});
+    }
+
+    await editor.capture(new AbortController().signal);
+    assert.deepEqual(heights, [220, 110, 4096]);
 });
