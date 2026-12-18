@@ -3,6 +3,7 @@ const RESERVED_DEVICE_NAME = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])
 export const MAX_AI_SOURCE_BYTES = 64 * 1024;
 export const MAX_AI_TRACEBACK_BYTES = 16 * 1024;
 const MAX_AI_EXPLANATION_BYTES = 16 * 1024;
+const MAX_AI_SUMMARY_BYTES = 1024;
 const MAX_AI_FILES = 16;
 const MAX_AI_PATH_BYTES = 1024;
 
@@ -28,6 +29,12 @@ export function readAiEdit(result) {
         throw new Error("The provider returned more than 64 KiB of Python code.");
     }
     return {source, format, saveAs};
+}
+
+// Optional display text is separate from the edit sent to the editor.
+export function readAiEditSummary(result) {
+    const summary = typeof result?.summary === "string" ? result.summary.trim() : "";
+    return new TextEncoder().encode(summary).byteLength <= MAX_AI_SUMMARY_BYTES ? summary : "";
 }
 
 function hasFields(value, fields) {

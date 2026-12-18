@@ -354,9 +354,14 @@ function wireEmbeddedFooter(aiCommands) {
                 port.postMessage({type: "traceback-explain", traceback});
             });
             stopAiEditor = serveEmbeddedAiEditor(port, aiCommands, {
+                onPanelHeight(height) {
+                    aiSlot.style.setProperty("--embedded-ai-panel-height", height + "px");
+                },
                 onClose() {
                     stopObserving();
                     stopSerialTracebacks();
+                    aiSlot.style.removeProperty("--embedded-ai-panel-height");
+                    aiCommands.clearHistory();
                 },
             });
         }

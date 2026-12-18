@@ -1,7 +1,7 @@
 import { basicSetup } from "codemirror";
 import { EditorView, keymap } from "@codemirror/view";
 import { EditorState, Compartment } from "@codemirror/state";
-import { indentWithTab, isolateHistory, undo } from "@codemirror/commands";
+import { indentWithTab, isolateHistory, redo, undo } from "@codemirror/commands";
 import { python } from "@codemirror/lang-python";
 import { json } from "@codemirror/lang-json";
 import { html } from "@codemirror/lang-html";
@@ -35,6 +35,7 @@ import { setupPlotterChart } from "./common/plotter.js";
 import { mainContent, showEditor, showSerial, refitTerminal } from './layout.js';
 import { registerPWA } from "./common/pwa.js";
 import { createAiIntegrationPanel } from "./common/ai-integration.js";
+import { createAiEditHistory } from "./common/ai-edit-history.js";
 import { mountInlineTracebackActions } from "./common/serial-traceback-actions.js";
 import { mountAiIntegrationSettings } from "./common/ai-integration-settings.js";
 import { createAiIntegrationClient } from "./common/ai-integration-client.js";
@@ -62,9 +63,8 @@ let nextEditorTabId = 1;
 let editorTabs = [];
 let activeEditorTabId = null;
 let aiIntegrationPanel = null;
-let undoAiEditButton = null;
 let openEmbeddedAiSettings = null;
-const tabsWithAiUndo = new WeakSet();
+const aiEditHistory = createAiEditHistory();
 
 const btnRestart = document.querySelector('.btn-restart');
 const btnHalt = document.querySelector('.btn-halt');
@@ -429,7 +429,6 @@ function renderEditorTabs() {
     editorTabsElement.replaceChildren(...tabButtons);
     renderEditorTabSelect();
     mainContent.classList.toggle("unsaved", !!getActiveTab() && isDirty());
-    updateAiUndoButton();
 }
 
 function renderEditorTabSelect() {
@@ -990,6 +989,7 @@ async function loadWorkflow(workflowType = null) {
             }
             workflow = nextWorkflow;
             workflowSelection++;
+            clearAiEditorHistory();
             lastWrite = null;
             const selection = workflowSelection;
             btnSaveAs.forEach(element => element.disabled = false);
@@ -1029,6 +1029,7 @@ async function loadWorkflow(workflowType = null) {
         // Unload workflow
         workflow = null;
         workflowSelection++;
+        clearAiEditorHistory();
         lastWrite = null;
         updateUIConnected(false);
     }
@@ -1087,7 +1088,6 @@ function loadEditorContents(content, path = null, saved = true) {
     unchanged = saved === true ? editor.state.doc.length : saved === false ? 0 : saved;
     const activeTab = getActiveTab();
     if (activeTab) {
-        tabsWithAiUndo.delete(activeTab);
         activeTab.editorState = editor.state;
         activeTab.unchanged = unchanged;
     }
@@ -1412,7 +1412,6 @@ async function onTextChange(update) {
     }
 
     const activeTab = getActiveTab();
-    if (activeTab) tabsWithAiUndo.delete(activeTab);
     setSaved(false);
     if (activeTab) {
         activeTab.unchanged = unchanged;
@@ -1598,7 +1597,6 @@ function applyAiReplacement(tab, transaction) {
     }
     tab.editorState = transaction.state;
     tab.unchanged = dirtyPosition;
-    tabsWithAiUndo.add(tab);
 }
 
 function showAiEdits() {
@@ -1606,12 +1604,42 @@ function showAiEdits() {
     if (!document.getElementById("editor-page").classList.contains("active")) showEditor();
 }
 
-function applyAiSource(snapshot, source) {
-    const transaction = aiReplacement(editor.state, source);
-    if (!transaction) return false;
-    applyAiReplacement(snapshot.tab, transaction);
-    showAiEdits();
-    return true;
+function recordAiEdit(changes, message) {
+    return aiEditHistory.record(changes.map(({tab, transaction}) => ({
+        tab, before: transaction.startState.doc, after: transaction.newDoc,
+    })), message);
+}
+
+function aiEditOutcome(message, changed, entryId) {
+    return {message, changed, entryId, history: aiEditHistory.snapshot()};
+}
+
+function clearAiEditorHistory() {
+    aiEditHistory.clear();
+    aiIntegrationPanel?.clearEditHistory();
+}
+
+function moveAiHistory(direction, signal) {
+    signal?.throwIfAborted();
+    return aiEditHistory.move(direction, changes => {
+        const undoing = direction === "undo";
+        const command = undoing ? undo : redo;
+        // Prepare every CodeMirror transaction before updating any tab.
+        const transactions = changes.map(({tab, before, after}) => {
+            if (!editorTabs.includes(tab)) throw new Error("A tab from this AI edit has been closed.");
+            const state = editorStateForTab(tab);
+            let transaction;
+            if (state.doc.eq(undoing ? after : before)) {
+                command({state, dispatch: result => { transaction = result; }});
+            }
+            if (!transaction?.newDoc.eq(undoing ? before : after)) {
+                throw new Error(`The history for ${getTabLabel(tab)} has changed. Review that tab before trying again.`);
+            }
+            return {tab, transaction};
+        });
+        for (const {tab, transaction} of transactions) applyAiReplacement(tab, transaction);
+        showAiEdits();
+    });
 }
 
 function applyAiWorkspace(snapshot, edits, signal) {
@@ -1631,13 +1659,14 @@ function applyAiWorkspace(snapshot, edits, signal) {
         const transaction = aiReplacement(editorStateForTab(tab), source);
         return transaction ? [{tab, transaction}] : [];
     });
-    if (!changes.length) return "The AI returned no changes to the open Python tabs.";
+    if (!changes.length) return aiEditOutcome("The AI returned no changes to the open Python tabs.", false);
     for (const {tab, transaction} of changes) applyAiReplacement(tab, transaction);
     showAiEdits();
     const names = changes.map(({tab}) => getTabLabel(tab));
     const coverage = changes.length < snapshot.targets.size
         ? ` (${changes.length} of ${snapshot.targets.size} shared tabs)` : "";
-    return `Updated ${names.join(", ")} in the editor${coverage}.`;
+    const message = `Updated ${names.join(", ")} in the editor${coverage}.`;
+    return aiEditOutcome(message, true, recordAiEdit(changes, message));
 }
 
 async function saveAiFileAs(snapshot, suggestedFilename, signal) {
@@ -1671,37 +1700,30 @@ async function applyAiResult(snapshot, result, signal) {
         verifyAiTarget(snapshot, signal);
     }
 
-    const changed = source !== null && applyAiSource(snapshot, source);
+    const transaction = source === null ? null : aiReplacement(editor.state, source);
     let message = "";
-    if (changed) message = format ? "Formatted the Python code." : `Updated ${getTabLabel(snapshot.tab)} in the editor.`;
-    else if (format) message = "The code is already formatted.";
+    let entryId;
+    if (transaction) {
+        const {tab} = snapshot;
+        applyAiReplacement(tab, transaction);
+        showAiEdits();
+        message = format ? "Formatted the Python code." : `Updated ${getTabLabel(tab)} in the editor.`;
+        entryId = recordAiEdit([{tab, transaction}], message);
+    } else if (format) message = "The code is already formatted.";
     else if (source !== null) message = "The AI returned the same code.";
 
     if (saveAs !== null) {
         const saveSnapshot = {...snapshot, doc: editor.state.doc};
-        const path = await saveAiFileAs(saveSnapshot, saveAs, signal);
-        const saveMessage = path ? `Saved as ${path}.` : "Save As closed.";
-        return message ? `${message} ${saveMessage}` : saveMessage;
+        try {
+            const path = await saveAiFileAs(saveSnapshot, saveAs, signal);
+            const saveMessage = path ? `Saved as ${path}.` : "Save As closed.";
+            return aiEditOutcome(message ? `${message} ${saveMessage}` : saveMessage, Boolean(entryId || path), entryId);
+        } catch (error) {
+            if (!entryId || signal.aborted) throw error;
+            return aiEditOutcome(`${message} ${error.message || "Could not save the file."}`, true, entryId);
+        }
     }
-    return message || "The AI returned no edit or editor command.";
-}
-
-function updateAiUndoButton() {
-    if (undoAiEditButton) undoAiEditButton.hidden = !tabsWithAiUndo.has(getActiveTab());
-}
-
-function mountAiUndoButton() {
-    if (undoAiEditButton) return;
-    undoAiEditButton = document.createElement("button");
-    undoAiEditButton.type = "button";
-    undoAiEditButton.id = "undo-ai-edit";
-    undoAiEditButton.className = "purple-button";
-    undoAiEditButton.textContent = "Undo AI edit";
-    undoAiEditButton.hidden = true;
-    undoAiEditButton.addEventListener("click", () => {
-        if (tabsWithAiUndo.has(getActiveTab()) && undo(editor)) editor.focus();
-    });
-    document.getElementById("editor").before(undoAiEditButton);
+    return aiEditOutcome(message || "The AI returned no edit or editor command.", Boolean(entryId), entryId);
 }
 
 document.addEventListener('DOMContentLoaded', async (event) => {
@@ -1709,19 +1731,19 @@ document.addEventListener('DOMContentLoaded', async (event) => {
     applySettings();
     updateUIConnected(false);
     wireEmbeddedFooter({captureSource: captureEmbeddedAiSource, applyResult: applyAiResult,
+        moveHistory: moveAiHistory, clearHistory: aiEditHistory.clear,
         mountSerialTracebacks(openExplanation) {
             return mountInlineTracebackActions(state.terminal, openExplanation);
         },
         mountControls(openHostedSettings) {
             openEmbeddedAiSettings = openHostedSettings;
-            mountAiUndoButton();
         },
     });
     if (aiClient) {
-        mountAiUndoButton();
         aiIntegrationPanel = createAiIntegrationPanel({
             captureSource: (_signal, includeOpenTabs) => captureAiSource(includeOpenTabs),
-            applyResult: applyAiResult, openSettings: showEditorSettings, client: aiClient,
+            applyResult: applyAiResult, moveHistory: moveAiHistory,
+            openSettings: showEditorSettings, client: aiClient,
         });
         mountInlineTracebackActions(state.terminal, aiIntegrationPanel.openTracebackExplanation);
         if (embeddedWifiEnabled()) mountEmbeddedWifiAi(aiClient, hostedBetaAi);

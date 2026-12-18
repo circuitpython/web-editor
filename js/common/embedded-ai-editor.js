@@ -1,10 +1,12 @@
 import {MAX_AI_SOURCE_BYTES, readAiEdit, readAiFiles, readAiTraceback, readAiWorkspaceEdit} from "./ai-integration-result.js";
 
 export const CONNECT_EMBEDDED_AI = "circuitpython:connect-embedded-ai";
+const MAX_PANEL_HEIGHT = 4096;
 
 // Each port belongs to one board document. Provider requests stay in the hosted page.
 export function connectEmbeddedAiEditor(port, {onPanelBounds, onTracebackExplain} = {}) {
     let closed = false;
+    let panelHeight;
     const pending = new Map();
     port.onmessage = ({data}) => {
         if (closed) return;
@@ -61,7 +63,17 @@ export function connectEmbeddedAiEditor(port, {onPanelBounds, onTracebackExplain
             return request("capture", {includeOpenTabs}, AbortSignal.any([signal, AbortSignal.timeout(5000)]));
         },
         apply(snapshot, edit, signal) {
-            return request("apply", {snapshot, edit}, signal);
+            return request("apply", {snapshot, edit, reportOutcome: true}, signal);
+        },
+        moveHistory(direction, signal) {
+            return request("move-history", {direction}, AbortSignal.any([signal, AbortSignal.timeout(5000)]));
+        },
+        setPanelHeight(height) {
+            if (closed || !Number.isFinite(height) || height <= 0) return;
+            const boundedHeight = Math.min(MAX_PANEL_HEIGHT, Math.ceil(height));
+            if (panelHeight === boundedHeight) return;
+            panelHeight = boundedHeight;
+            port.postMessage({type: "panel-height", height: boundedHeight});
         },
         close() {
             if (closed) return;
@@ -73,7 +85,7 @@ export function connectEmbeddedAiEditor(port, {onPanelBounds, onTracebackExplain
     };
 }
 
-export function serveEmbeddedAiEditor(port, {captureSource, applyResult}, {onClose} = {}) {
+export function serveEmbeddedAiEditor(port, {captureSource, applyResult, moveHistory}, {onClose, onPanelHeight} = {}) {
     let captured = null;
     let applying = null;
     let closed = false;
@@ -90,6 +102,11 @@ export function serveEmbeddedAiEditor(port, {captureSource, applyResult}, {onClo
     port.onmessage = async ({data}) => {
         if (data?.type === "close") {
             close();
+            return;
+        }
+        if (data?.type === "panel-height") {
+            const {height} = data;
+            if (Number.isInteger(height) && height > 0 && height <= MAX_PANEL_HEIGHT) onPanelHeight?.(height);
             return;
         }
         if (typeof data?.id !== "string") return;
@@ -116,6 +133,11 @@ export function serveEmbeddedAiEditor(port, {captureSource, applyResult}, {onClo
                 }
                 captured = {id, snapshot, files: input.files};
                 port.postMessage({id, value: {...input, snapshot: id}});
+            } else if (type === "move-history") {
+                if (!moveHistory) throw new Error("This board editor does not support AI edit history.");
+                if (applying) throw new Error("Wait for the current AI edit to finish.");
+                captured = null;
+                port.postMessage({id, value: moveHistory(data.direction)});
             } else if (type === "apply") {
                 if (!captured || captured.id !== data.snapshot) {
                     throw new Error("The board editor changed. Select Apply again to use the current code.");
@@ -127,8 +149,12 @@ export function serveEmbeddedAiEditor(port, {captureSource, applyResult}, {onClo
                 applying = edit;
                 try {
                     const result = files ? readAiWorkspaceEdit(data.edit, files) : readAiEdit(data.edit);
-                    const value = await applyResult(snapshot, result, edit.controller.signal);
-                    if (!edit.controller.signal.aborted) port.postMessage({id, value});
+                    const outcome = await applyResult(snapshot, result, edit.controller.signal);
+                    if (edit.controller.signal.aborted) return;
+                    // Older hosted editors expect only the status message.
+                    const value = data.reportOutcome === true || typeof outcome === "string"
+                        ? outcome : outcome.message;
+                    port.postMessage({id, value});
                 } finally {
                     if (applying === edit) applying = null;
                 }

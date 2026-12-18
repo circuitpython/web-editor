@@ -103,7 +103,7 @@ export function createAiIntegrationMiddleware({generate = generateProgram, listM
                 }));
                 return send(response, 200, Object.fromEntries(entries));
             }
-            const {provider, model, effort} = fields(input, ["provider", "prompt", "source", "files", "traceback", "model", "effort"]);
+            const {provider, model, effort} = fields(input, ["provider", "prompt", "source", "files", "traceback", "model", "effort", "includeSummary"]);
             const selectedModel = resolveModel(provider, model);
             resolveEffort(provider, selectedModel, effort);
             const apiKey = await keyStore.get(provider);
