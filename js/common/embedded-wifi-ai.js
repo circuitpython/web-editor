@@ -19,7 +19,6 @@ function fitPanelToFrame(rect, frame) {
 export function mountEmbeddedWifiAi(client, hosted) {
     const sidebar = document.querySelector(".embedded-wifi-ai");
     sidebar.classList.add("embedded-wifi-ai-positioned");
-    const keys = sidebar.querySelector(".embedded-wifi-ai-keys");
     const keyDialog = document.querySelector(".embedded-wifi-ai-settings");
     const keySettings = keyDialog.querySelector(".embedded-wifi-ai-settings-content");
     let editor = null;
@@ -42,12 +41,16 @@ export function mountEmbeddedWifiAi(client, hosted) {
 
     function openSettings() {
         if (!editor || keyDialog.open) return;
+        const settingsEditor = editor;
         const cleanup = mountAiIntegrationSettings(keySettings, client, hosted);
         keyDialog.showModal();
         return new Promise(resolve => keyDialog.addEventListener("close", () => {
             cleanup();
-            settingsLoaded = false;
-            updatePanel();
+            if (editor === settingsEditor) {
+                // The traceback dialog uses these models even when the AI panel is hidden.
+                settingsLoaded = true;
+                void ai.refreshSettings();
+            }
             resolve();
         }, {once: true}));
     }
@@ -73,7 +76,6 @@ export function mountEmbeddedWifiAi(client, hosted) {
         },
     });
 
-    keys.onclick = openSettings;
     setEmbeddedAiHost({
         setEditor(nextEditor, nextFrame = null) {
             ai.closeSession();

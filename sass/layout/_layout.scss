@@ -486,29 +486,12 @@
         background: #eee;
     }
 
-    .embedded-wifi-ai-actions {
-        display: flex;
-        gap: .5rem;
-        padding: .5rem;
-
-        .purple-button { margin: 0; }
-        [hidden] { display: none; }
-    }
-
     .embedded-wifi-ai-positioned:not([hidden]) {
         position: absolute;
         z-index: 1;
         width: auto;
         overflow: hidden;
         border: 0;
-
-        .embedded-wifi-ai-toggle { display: none; }
-        .embedded-wifi-ai-actions {
-            padding: .25rem .5rem;
-            background: var(--background-color);
-
-            .purple-button { padding: .25rem .5rem; }
-        }
     }
 
     .ai-integration-panel:not([hidden]) {
