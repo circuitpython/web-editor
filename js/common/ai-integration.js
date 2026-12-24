@@ -184,7 +184,7 @@ export function createAiIntegrationPanel({
         <p data-field="status" role="status"></p>
         <div class="ai-integration-dialog-actions">
             <button class="purple-button" type="button" data-action="explain">Explain</button>
-            <button class="purple-button" type="button" data-action="settings" hidden>Open Settings</button>
+            <button class="purple-button" type="button" data-action="settings" hidden>API Keys</button>
             <button class="purple-button" type="button" data-action="close" autofocus>Close</button>
         </div>
     `;
@@ -309,7 +309,7 @@ export function createAiIntegrationPanel({
         else if (model) renderAction("Apply", "fa-arrow-up");
         else if (!catalog) renderAction("Retry");
         else if (AI_PROVIDER_IDS.every(provider => !catalog[provider])) renderAction("Add API key");
-        else renderAction("Open Settings");
+        else renderAction("API Keys");
         historyButton.disabled = busy || settingsOpening;
         undoEdit.disabled = busy || movingHistory || history.position === 0;
         redoEdit.disabled = busy || movingHistory || history.position === history.entries.length;
@@ -510,12 +510,11 @@ export function createAiIntegrationPanel({
         const current = explanation;
         if (!current || current.controller) return;
         current.error = "";
-        // The standalone editor's Settings is a custom modal outside this native one.
         tracebackDialog.close();
         try {
             await openSettings();
         } catch (error) {
-            current.error = String(error.message || "Could not open Settings.");
+            current.error = String(error.message || "Could not open API key settings.");
         }
         if (explanation !== current) return;
         tracebackDialog.showModal();
@@ -650,7 +649,7 @@ export function createAiIntegrationPanel({
         settingsOpening = true;
         render();
         try { await openSettings(); }
-        catch (error) { status(String(error.message || "Could not open Settings.")); }
+        catch (error) { status(String(error.message || "Could not open API key settings.")); }
         finally { settingsOpening = false; render(); }
     }
 

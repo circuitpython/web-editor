@@ -1,5 +1,4 @@
 import {createAiIntegrationPanel} from "./ai-integration.js";
-import {mountAiIntegrationSettings} from "./ai-integration-settings.js";
 import {setEmbeddedAiHost} from "./embedded-wifi.js";
 
 // The board frame supplies a rectangle relative to its viewport. Keep the hosted UI inside that frame's bounds.
@@ -16,11 +15,9 @@ function fitPanelToFrame(rect, frame) {
     return {left: frame.offsetLeft + x, top: frame.offsetTop + y, width: clippedWidth, height: clippedHeight};
 }
 
-export function mountEmbeddedWifiAi(client, hosted) {
+export function mountEmbeddedWifiAi(client, keyDialog) {
     const sidebar = document.querySelector(".embedded-wifi-ai");
     sidebar.classList.add("embedded-wifi-ai-positioned");
-    const keyDialog = document.querySelector(".embedded-wifi-ai-settings");
-    const keySettings = keyDialog.querySelector(".embedded-wifi-ai-settings-content");
     let editor = null;
     let frame = null;
     let panelBounds = null;
@@ -52,20 +49,15 @@ export function mountEmbeddedWifiAi(client, hosted) {
         }
     }
 
-    function openSettings() {
-        if (!editor || keyDialog.open) return;
+    async function openSettings() {
+        if (!editor) return;
         const settingsEditor = editor;
-        const cleanup = mountAiIntegrationSettings(keySettings, client, hosted);
-        keyDialog.showModal();
-        return new Promise(resolve => keyDialog.addEventListener("close", () => {
-            cleanup();
-            if (editor === settingsEditor) {
-                // The traceback dialog uses these models even when the AI panel is hidden.
-                settingsLoaded = true;
-                void ai.refreshSettings();
-            }
-            resolve();
-        }, {once: true}));
+        await keyDialog.open();
+        if (editor === settingsEditor) {
+            // The traceback dialog uses these models even when the AI panel is hidden.
+            settingsLoaded = true;
+            void ai.refreshSettings();
+        }
     }
 
     const ai = createAiIntegrationPanel({
@@ -103,7 +95,7 @@ export function mountEmbeddedWifiAi(client, hosted) {
             frame = nextFrame;
             panelBounds = null;
             settingsLoaded = false;
-            if (!editor && keyDialog.open) keyDialog.close();
+            if (!editor) keyDialog.close();
             if (frame) frameObserver.observe(frame);
             updatePanel();
         },

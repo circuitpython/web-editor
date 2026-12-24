@@ -1,11 +1,32 @@
 import {AI_PROVIDERS, AI_PROVIDER_IDS as providers} from "./ai-providers.js";
 
+export function createAiIntegrationSettingsDialog(client, hosted) {
+    const dialog = document.querySelector(".ai-integration-settings-dialog");
+    const content = dialog.querySelector(".ai-integration-settings-content");
+    let opened = null;
+
+    return {
+        open() {
+            if (opened) return opened;
+            dialog.showModal();
+            const cleanup = mountAiIntegrationSettings(content, client, hosted);
+            opened = new Promise(resolve => dialog.addEventListener("close", () => {
+                cleanup();
+                opened = null;
+                resolve();
+            }, {once: true}));
+            return opened;
+        },
+        close() {
+            if (dialog.open) dialog.close();
+        },
+    };
+}
+
 // The settings controls receive presence flags for previously saved keys.
-export function mountAiIntegrationSettings(container, client, hosted) {
+function mountAiIntegrationSettings(container, client, hosted) {
     const section = document.createElement("section");
     section.className = "ai-integration-settings";
-    section.style.gridColumn = "1 / -1";
-    section.style.minWidth = "0";
     section.setAttribute("aria-labelledby", "ai-integration-settings-title");
     const keyStorageNote = hosted
         ? "Keys stay in this browser. For AI requests, the beta server forwards your key to its provider over HTTPS without saving it."
@@ -13,7 +34,6 @@ export function mountAiIntegrationSettings(container, client, hosted) {
     // All interpolated values below are fixed provider names, never credentials.
     section.innerHTML = `
         <style>
-            #settings-content > .ai-integration-settings { border-top: 1px solid #888; padding-top: .8rem; margin-top: .25rem; }
             .ai-integration-settings h3 { margin: 0 0 .5rem; font-size: 1.1rem; }
             .ai-integration-settings p { margin: .45rem 0; line-height: 1.4; }
             .ai-integration-settings fieldset { border: 0; padding: 0; margin: 1rem 0; min-width: 0; }

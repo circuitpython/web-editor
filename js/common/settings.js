@@ -1,11 +1,10 @@
 import {GenericModal} from './dialogs.js';
 
 class SettingsDialog extends GenericModal {
-    constructor(modalId, settingsData, mountExtra) {
+    constructor(modalId, settingsData, getOpenApiKeys) {
         super(modalId);
         this._settingsData = settingsData;
-        this._mountExtra = mountExtra;
-        this._cleanupExtra = null;
+        this._getOpenApiKeys = getOpenApiKeys;
         this._settings = {}
     }
 
@@ -35,16 +34,28 @@ class SettingsDialog extends GenericModal {
             contentDiv.appendChild(control);
         }
 
-        if (this._currentModal?.contains(contentDiv)) {
-            this._cleanupExtra = this._mountExtra?.(contentDiv);
+        const openApiKeys = this._getOpenApiKeys?.();
+        if (openApiKeys && this._currentModal?.contains(contentDiv)) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'purple-button ai-integration-settings-button';
+            button.textContent = 'API Keys';
+            button.setAttribute('aria-haspopup', 'dialog');
+            this._addDialogElement('apiKeysButton', button, 'click', async () => {
+                // The key dialog can take focus while Settings stays open underneath.
+                const trap = this._trap;
+                trap?.pause();
+                try {
+                    await openApiKeys();
+                } finally {
+                    if (trap === this._trap) {
+                        trap?.unpause({onPostUnpause: () => button.focus({preventScroll: true})});
+                    }
+                }
+            });
+            contentDiv.append(button);
         }
         return p;
-    }
-
-    _closeModal() {
-        this._cleanupExtra?.();
-        this._cleanupExtra = null;
-        super._closeModal();
     }
 
     async _handleOkButton() {
@@ -103,7 +114,7 @@ class SettingsDialog extends GenericModal {
 
 class Settings {
     // This is a class that handles loading/saving settings as well as providing a settings dialog
-    constructor(mountExtra = null) {
+    constructor(getOpenApiKeys = null) {
         // This will hold the layout/save data for the settings
         this._settingsData = [
             { key: 'theme', type: 'select', label: 'Editor Theme', icon: 'palette', options: ['dark', 'light'], default: 'dark' },
@@ -112,7 +123,7 @@ class Settings {
         this._settings = {};
         this._loadSettings();
 
-        this._settingsDialog = new SettingsDialog('settings', this._settingsData, mountExtra);
+        this._settingsDialog = new SettingsDialog('settings', this._settingsData, getOpenApiKeys);
     }
 
     _loadSettings() {
