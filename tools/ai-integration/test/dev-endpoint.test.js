@@ -9,10 +9,10 @@ import { createAiIntegrationMiddleware } from "../dev-endpoint.js";
 import { createKeyStore } from "../key-store.js";
 import { defaultModelEntry, PROVIDER_MODELS } from "../providers.js";
 
-async function listen(t, generate, listModels) {
+async function listen(t, generate, listModels, {browserKeys = false} = {}) {
     const temporary = await mkdtemp(join(tmpdir(), "ai-integration-endpoint-"));
     const keyStore = createKeyStore({filePath: join(temporary, "private", "keys.json")});
-    const middleware = createAiIntegrationMiddleware({generate, listModels, keyStore});
+    const middleware = createAiIntegrationMiddleware({generate, listModels, keyStore, browserKeys});
     const server = createServer((request, response) => middleware(request, response, () => {
         response.writeHead(404).end();
     }));
@@ -31,6 +31,34 @@ async function listen(t, generate, listModels) {
     });
     return {request, keyStore, origin};
 }
+
+test("browser-key preview requires request keys and uses the hosted model response", async t => {
+    const apiKey = "synthetic-browser-key";
+    const provider = "ollama";
+    const input = {provider, prompt: "Print hi.", source: ""};
+    const models = [defaultModelEntry(provider)];
+    const generate = t.mock.fn(async received => {
+        assert.deepEqual(received, {...input, apiKey});
+        return {source: 'print("hi")\n'};
+    });
+    const listModels = t.mock.fn(async received => {
+        assert.deepEqual(received, {provider, apiKey});
+        return models;
+    });
+    const {request, keyStore} = await listen(t, generate, listModels, {browserKeys: true});
+    const storedKey = "synthetic-file-key";
+    await keyStore.set(provider, storedKey);
+    const auth = {Authorization: `Bearer ${apiKey}`};
+
+    assert.equal((await request("/ai-integration/keys", "PUT", {provider, apiKey})).status, 404);
+    assert.equal((await request("/ai-integration", "POST", input)).status, 401);
+    assert.equal((await request("/ai-integration/models", "POST", {provider}, {...auth, Origin: "https://example.com"})).status, 403);
+    assert.deepEqual(await (await request("/ai-integration/models", "POST", {provider}, auth)).json(), {models});
+    assert.deepEqual(await (await request("/ai-integration", "POST", input, auth)).json(), {source: 'print("hi")\n'});
+    assert.equal(listModels.mock.callCount(), 1);
+    assert.equal(generate.mock.callCount(), 1);
+    assert.equal(await keyStore.get(provider), storedKey);
+});
 
 test("local Ollama generation resolves the saved key without a browser key", async t => {
     const input = {provider: "ollama", prompt: "Print hi.", source: ""};
