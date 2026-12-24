@@ -492,12 +492,12 @@
     }
 }
 
-.embedded-wifi-ai-settings-button {
+.ai-integration-settings-button {
     grid-column: 1 / -1;
     justify-self: start;
 }
 
-.embedded-wifi-ai-settings {
+.ai-integration-settings-dialog {
     width: min(30rem, 90vw);
     max-height: 85vh;
     box-sizing: border-box;

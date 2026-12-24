@@ -37,7 +37,7 @@ import { registerPWA } from "./common/pwa.js";
 import { createAiIntegrationPanel } from "./common/ai-integration.js";
 import { createAiEditHistory } from "./common/ai-edit-history.js";
 import { mountInlineTracebackActions } from "./common/serial-traceback-actions.js";
-import { mountAiIntegrationSettings } from "./common/ai-integration-settings.js";
+import { createAiIntegrationSettingsDialog } from "./common/ai-integration-settings.js";
 import { createAiIntegrationClient } from "./common/ai-integration-client.js";
 
 registerPWA();
@@ -94,17 +94,13 @@ const localAi = import.meta.env.DEV && import.meta.env.MODE === "ai"
 const hostedBetaAi = import.meta.env.HOSTED_BETA_AI && window.location.origin === "https://code-beta.circuitpython.org"
     && document.getElementById("hosted-beta-ai-policy") !== null;
 const aiClient = (localAi || hostedBetaAi) ? createAiIntegrationClient(hostedBetaAi) : null;
-const settings = new Settings(container => {
-    if (aiClient) return mountAiIntegrationSettings(container, aiClient, hostedBetaAi);
-    if (!openEmbeddedAiSettings) return;
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "purple-button embedded-wifi-ai-settings-button";
-    button.textContent = "Open hosted AI settings";
-    button.onclick = openEmbeddedAiSettings;
-    container.append(button);
-    return () => button.remove();
-});
+const aiKeyDialog = aiClient ? createAiIntegrationSettingsDialog(aiClient, hostedBetaAi) : null;
+const settings = new Settings(() => aiKeyDialog ? openAiKeySettings : openEmbeddedAiSettings);
+
+async function openAiKeySettings() {
+    await aiKeyDialog.open();
+    void aiIntegrationPanel?.refreshSettings();
+}
 
 const DEFAULT_EDITOR_FONT_SIZE = 16;
 const MIN_EDITOR_FONT_SIZE = 8;
@@ -670,7 +666,6 @@ async function showEditorSettings() {
     if (await settings.showDialog()) {
         applySettings();
     }
-    aiIntegrationPanel?.refreshSettings();
 }
 
 btnSettings.addEventListener('click', showEditorSettings);
@@ -1743,10 +1738,10 @@ document.addEventListener('DOMContentLoaded', async (event) => {
         aiIntegrationPanel = createAiIntegrationPanel({
             captureSource: (_signal, includeOpenTabs) => captureAiSource(includeOpenTabs),
             applyResult: applyAiResult, moveHistory: moveAiHistory,
-            openSettings: showEditorSettings, client: aiClient,
+            openSettings: openAiKeySettings, client: aiClient,
         });
         mountInlineTracebackActions(state.terminal, aiIntegrationPanel.openTracebackExplanation);
-        if (embeddedWifiEnabled()) mountEmbeddedWifiAi(aiClient, hostedBetaAi);
+        if (embeddedWifiEnabled()) mountEmbeddedWifiAi(aiClient, aiKeyDialog);
     }
     getConnectButtons().forEach((element) => {
         element.addEventListener('click', async function(e) {
