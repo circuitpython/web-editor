@@ -24,13 +24,19 @@ function fixture() {
 test("hosted key settings survive a fresh client and stay in browser storage", async t => {
     const {client, options, calls} = fixture();
     const logging = t.mock.method(console, "log", () => {});
-    assert.deepEqual(await client.keys("POST", {}), {openai: false, anthropic: false, ollama: false});
-    assert.deepEqual(await client.keys("PUT", {provider: "openai", apiKey: "synthetic-openai"}), {openai: true, anthropic: false, ollama: false});
+    assert.deepEqual(await client.keys("POST", {}), {openai: false, anthropic: false, ollama: false, protection: "off"});
+    assert.deepEqual(await client.keys("PUT", {provider: "openai", apiKey: "synthetic-openai"}), {
+        openai: true, anthropic: false, ollama: false, protection: "off",
+    });
     const reopened = createAiIntegrationClient(true, options);
-    assert.deepEqual(await reopened.keys("POST", {}), {openai: true, anthropic: false, ollama: false});
-    assert.throws(() => reopened.keys("PUT", {provider: "openai", apiKey: "bad\nkey"}), /printable characters/);
-    assert.deepEqual(await reopened.keys("PUT", {provider: "openai", apiKey: "replacement"}), {openai: true, anthropic: false, ollama: false});
-    assert.deepEqual(await reopened.keys("DELETE", {provider: "openai"}), {openai: false, anthropic: false, ollama: false});
+    assert.deepEqual(await reopened.keys("POST", {}), {openai: true, anthropic: false, ollama: false, protection: "off"});
+    await assert.rejects(reopened.keys("PUT", {provider: "openai", apiKey: "bad\nkey"}), /printable characters/);
+    assert.deepEqual(await reopened.keys("PUT", {provider: "openai", apiKey: "replacement"}), {
+        openai: true, anthropic: false, ollama: false, protection: "off",
+    });
+    assert.deepEqual(await reopened.keys("DELETE", {provider: "openai"}), {
+        openai: false, anthropic: false, ollama: false, protection: "off",
+    });
     assert.deepEqual(calls, []);
     assert.equal(logging.mock.callCount(), 0);
 });
@@ -38,7 +44,7 @@ test("hosted key settings survive a fresh client and stay in browser storage", a
 test("hosted AI sends each key only with its provider's requests", async () => {
     const {client, calls} = fixture();
     assert.deepEqual(await client.models(), {openai: null, anthropic: null, ollama: null});
-    assert.throws(() => client.generate({provider: "openai"}), /Save an API key/);
+    await assert.rejects(client.generate({provider: "openai"}), /Save an API key/);
     assert.deepEqual(calls, []);
 
     await client.keys("PUT", {provider: "openai", apiKey: "synthetic-openai"});
@@ -63,6 +69,29 @@ test("hosted AI sends each key only with its provider's requests", async () => {
     });
 });
 
+test("locked browser credentials block provider requests until the user unlocks them", async () => {
+    const {client, calls} = fixture();
+    const passphrase = "fixture passphrase for hosted keys";
+    const {signal} = new AbortController();
+    const prompt = {provider: "openai", prompt: "Edit", source: "print(1)"};
+    await client.keys("PUT", {provider: "openai", apiKey: "synthetic-openai"}, signal);
+    await client.protection.protect(passphrase, signal);
+    await client.protection.lock(signal);
+
+    assert.deepEqual(await client.models(signal), {openai: null, anthropic: null, ollama: null, keysLocked: true});
+    await assert.rejects(client.generate(prompt, signal), /unlock/i);
+    assert.deepEqual(calls, []);
+
+    await client.protection.unlock(passphrase, signal);
+    assert.deepEqual(await client.models(signal), {
+        openai: {models: [{id: "openai"}]},
+        anthropic: null,
+        ollama: null,
+    });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].headers.Authorization, "Bearer synthetic-openai");
+});
+
 test("local AI keeps using the private-file key endpoint", async () => {
     const {options, calls} = fixture();
     const client = createAiIntegrationClient(false, {
@@ -84,7 +113,7 @@ test("an unavailable browser store surfaces an error before making a request", a
         getStorage: () => { throw new Error("Storage unavailable"); },
         fetchImpl: () => assert.fail("No request should be made when browser storage fails"),
     });
-    assert.throws(() => client.keys("POST", {}), /Storage unavailable/);
+    await assert.rejects(client.keys("POST", {}), /Storage unavailable/);
     await assert.rejects(client.models(), /Storage unavailable/);
 });
 
@@ -92,7 +121,7 @@ test("an unavailable browser store surfaces an error before making a request", a
 test("Ollama Cloud keys persist and authenticate only Ollama requests", async () => {
     const {client, options, calls} = fixture();
     assert.deepEqual(await client.keys("PUT", {provider: "ollama", apiKey: "synthetic-ollama"}), {
-        openai: false, anthropic: false, ollama: true,
+        openai: false, anthropic: false, ollama: true, protection: "off",
     });
     const reopened = createAiIntegrationClient(true, options);
     assert.equal((await reopened.keys("POST", {})).ollama, true);
@@ -106,9 +135,9 @@ test("Ollama Cloud keys persist and authenticate only Ollama requests", async ()
         ["/ai-integration", "Bearer synthetic-ollama", input],
     ]);
     assert.deepEqual(await reopened.keys("DELETE", {provider: "ollama"}), {
-        openai: false, anthropic: false, ollama: false,
+        openai: false, anthropic: false, ollama: false, protection: "off",
     });
-    assert.throws(() => reopened.generate(input), /Save an API key/);
+    await assert.rejects(reopened.generate(input), /Save an API key/);
 });
 
 test("one hosted catalog failure keeps successful providers available without exposing raw errors", async () => {
@@ -122,7 +151,7 @@ test("one hosted catalog failure keeps successful providers available without ex
         },
     });
     for (const provider of ["openai", "anthropic", "ollama"]) {
-        client.keys("PUT", {provider, apiKey: "synthetic-key"});
+        await client.keys("PUT", {provider, apiKey: "synthetic-key"});
     }
     assert.deepEqual(await client.models(), {
         openai: {models: [{id: "available"}]},
@@ -133,7 +162,7 @@ test("one hosted catalog failure keeps successful providers available without ex
 
 test("catalog cancellation still rejects instead of returning provider errors", async () => {
     const {client, calls} = fixture();
-    client.keys("PUT", {provider: "ollama", apiKey: "synthetic-ollama"});
+    await client.keys("PUT", {provider: "ollama", apiKey: "synthetic-ollama"});
     const controller = new AbortController();
     controller.abort();
     await assert.rejects(client.models(controller.signal), {name: "AbortError"});

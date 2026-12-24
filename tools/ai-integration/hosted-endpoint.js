@@ -72,8 +72,16 @@ function fields(input, allowed) {
     if (Object.keys(input).some(key => !allowed.includes(key))) throw new RequestError(400, "Invalid request data.");
 }
 
-/** Request-scoped BYOK endpoints for the beta origin; no storage or CORS. */
-export function createHostedAiHandler({generate = generateProgram, listModels = listProviderModels, fetchImpl = fetch} = {}) {
+/** Request-scoped BYOK endpoints for the beta origin or an explicit loopback preview. */
+export function createHostedAiHandler({generate = generateProgram, listModels = listProviderModels, fetchImpl = fetch, localOrigin} = {}) {
+    if (localOrigin !== undefined) {
+        const url = new URL(localOrigin);
+        if (url.origin !== localOrigin || url.protocol !== "http:" || !url.port
+                || !["127.0.0.1", "localhost"].includes(url.hostname)) {
+            throw new Error("Browser-key preview requires a loopback HTTP origin with a port.");
+        }
+    }
+    const allowedOrigin = localOrigin ?? HOSTED_AI_ORIGIN;
     // Older Workers reject the standard fetch cache option. Keep provider
     // responses out of the cache using Workers' own controls.
     const providerFetch = (url, {cache: _cache, ...options}) => fetchImpl(url, {
@@ -86,7 +94,7 @@ export function createHostedAiHandler({generate = generateProgram, listModels = 
     return async request => {
         try {
             const url = new URL(request.url);
-            if (url.origin !== HOSTED_AI_ORIGIN || request.headers.get("Origin") !== HOSTED_AI_ORIGIN) {
+            if (url.origin !== allowedOrigin || request.headers.get("Origin") !== allowedOrigin) {
                 throw new RequestError(403, "Open the AI panel from the beta editor.");
             }
             if (request.url.includes("?") || url.hash) throw new RequestError(400, "Invalid request URL.");
