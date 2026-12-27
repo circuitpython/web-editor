@@ -217,7 +217,7 @@ function mountAiIntegrationSettings(container, client, hosted) {
         }
     }
 
-    async function run(operation, pendingMessage, successMessage = "") {
+    async function run(operation, pendingMessage, successMessage = "", {errorAtPassphrase = false} = {}) {
         if (busy || closed) return;
         busy = true;
         controller = new AbortController();
@@ -244,7 +244,15 @@ function mountAiIntegrationSettings(container, client, hosted) {
             status.textContent = successMessage;
         } catch (error) {
             if (!closed && !pending.signal.aborted) {
-                status.textContent = String(error.message || "Could not reach local key settings.");
+                const message = String(error.message || "Could not reach local key settings.");
+                if (errorAtPassphrase) {
+                    status.textContent = "";
+                    protection.open = true;
+                    setFieldError(passphrase, passphraseError, message);
+                    focusPassphrase = true;
+                } else {
+                    status.textContent = message;
+                }
             }
         } finally {
             if (controller === pending) controller = null;
@@ -318,7 +326,8 @@ function mountAiIntegrationSettings(container, client, hosted) {
             }
             passphrase.value = confirmation.value = "";
             if (locked) {
-                await run(signal => client.protection.unlock(value, signal), "Unlocking keys…", "Saved keys unlocked.");
+                await run(signal => client.protection.unlock(value, signal),
+                    "Unlocking keys…", "Saved keys unlocked.", {errorAtPassphrase: true});
             } else {
                 await run(signal => client.protection.protect(value, signal), "Encrypting saved keys…", "Passphrase protection enabled.");
             }

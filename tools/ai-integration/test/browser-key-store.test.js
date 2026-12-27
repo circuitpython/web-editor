@@ -61,6 +61,30 @@ test("protection migrates existing keys and a fresh editor must unlock them", as
     assert.equal(await reloaded.get("ollama"), null);
 });
 
+test("unlock clears plaintext left behind by interrupted protection setup", async () => {
+    const {values, storage, open} = fixture([[openAiKey, "test-openai-key"], [claudeKey, "test-claude-key"]]);
+    const removeItem = storage.removeItem;
+    storage.removeItem = name => {
+        if (name === claudeKey) throw new Error("Interrupted legacy key cleanup");
+        removeItem(name);
+    };
+    await assert.rejects(open().protect(passphrase), /Interrupted legacy key cleanup/);
+    storage.removeItem = removeItem;
+    assert.equal(values.has(vaultKey), true);
+    assert.equal(values.has(openAiKey), false);
+    assert.equal(values.has(claudeKey), true);
+
+    const reloaded = open();
+    await assert.rejects(reloaded.unlock("different fixture passphrase"), /Incorrect passphrase/);
+    assert.equal((await reloaded.status()).protection, "locked");
+    assert.equal(values.has(claudeKey), true);
+
+    assert.equal((await reloaded.unlock(passphrase)).protection, "unlocked");
+    assert.deepEqual([...values.keys()], [vaultKey]);
+    assert.equal(await reloaded.get("openai"), "test-openai-key");
+    assert.equal(await reloaded.get("anthropic"), "test-claude-key");
+});
+
 test("unlock authenticates the visible provider IDs in the vault header", async () => {
     const {values, open} = fixture([[openAiKey, "test-openai-key"], [claudeKey, "test-claude-key"]]);
     const editor = open();

@@ -224,6 +224,8 @@ export function createBrowserKeyStore({getStorage = () => window.localStorage} =
                         // The existing vault can still be used if storage cannot update its metadata.
                     }
                 }
+                // Finish removing plaintext if protection setup was interrupted after saving the vault.
+                clearLegacyKeys(current.storage);
                 unlocked = session;
                 return status("unlocked", keys);
             }, signal);
