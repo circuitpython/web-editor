@@ -500,11 +500,28 @@
 .ai-integration-settings-dialog {
     width: min(30rem, 90vw);
     max-height: 85vh;
+    max-height: 85dvh;
     box-sizing: border-box;
     border: 2px solid $purple;
     border-radius: 5px;
 
+    &[open] {
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+    }
+
+    .ai-integration-settings-content {
+        min-height: 0;
+        overflow-y: auto;
+        padding-inline: 2px;
+    }
+
     .ai-integration-key-status:empty { min-height: 0; margin: 0; }
+    > form {
+        flex: none;
+        margin-top: .5rem;
+    }
     > form > .purple-button { margin: 0; }
 
     &::backdrop { background: rgba(0, 0, 0, .65); }

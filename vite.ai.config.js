@@ -44,7 +44,7 @@ const aiIntegration = {
         if (server.config.server.host !== "127.0.0.1") {
             throw new Error("The AI development server must bind to 127.0.0.1.");
         }
-        server.middlewares.use(createAiIntegrationMiddleware());
+        server.middlewares.use(createAiIntegrationMiddleware({browserKeys: server.config.mode === "ai-browser"}));
     },
 };
 

@@ -308,6 +308,7 @@ export function createAiIntegrationPanel({
         else if (modelCheck) renderAction("Checking models…");
         else if (model) renderAction("Apply", "fa-arrow-up");
         else if (!catalog) renderAction("Retry");
+        else if (catalog.keysLocked) renderAction("Unlock API Keys");
         else if (AI_PROVIDER_IDS.every(provider => !catalog[provider])) renderAction("Add API key");
         else renderAction("API Keys");
         historyButton.disabled = busy || settingsOpening;
@@ -368,6 +369,7 @@ export function createAiIntegrationPanel({
         const groups = new Map();
         const messages = [];
         if (!catalog) messages.push("Could not check available models.");
+        else if (catalog.keysLocked) messages.push("Unlock your saved API keys to use AI.");
         for (const [provider, name] of Object.entries(PROVIDERS)) {
             const entry = catalog?.[provider];
             if (!entry) continue;

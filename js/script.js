@@ -89,13 +89,28 @@ const editorTabSelect = document.getElementById('editor-tab-select');
 const messageDialog = new MessageModal("message");
 const connectionType = new ButtonValueDialog("connection-type");
 const closeTabDialog = new UnsavedDialog("unsaved");
-const localAi = import.meta.env.DEV && import.meta.env.MODE === "ai"
+const localAi = import.meta.env.DEV && ["ai", "ai-browser"].includes(import.meta.env.MODE)
     && ["localhost", "127.0.0.1"].includes(window.location.hostname);
 const hostedBetaAi = import.meta.env.HOSTED_BETA_AI && window.location.origin === "https://code-beta.circuitpython.org"
     && document.getElementById("hosted-beta-ai-policy") !== null;
-const aiClient = (localAi || hostedBetaAi) ? createAiIntegrationClient(hostedBetaAi) : null;
+const browserKeys = hostedBetaAi || (localAi && import.meta.env.MODE === "ai-browser");
+const aiClient = (localAi || hostedBetaAi) ? createAiIntegrationClient(browserKeys) : null;
 const aiKeyDialog = aiClient ? createAiIntegrationSettingsDialog(aiClient, hostedBetaAi) : null;
 const settings = new Settings(() => aiKeyDialog ? openAiKeySettings : openEmbeddedAiSettings);
+
+if (aiClient?.protection) {
+    window.addEventListener("pagehide", () => {
+        aiKeyDialog.close();
+        try {
+            aiClient.protection.lock();
+        } catch {
+            // The lock clears the in-memory key even if browser storage is unavailable.
+        }
+    });
+    window.addEventListener("pageshow", event => {
+        if (event.persisted) void aiIntegrationPanel?.refreshSettings();
+    });
+}
 
 async function openAiKeySettings() {
     await aiKeyDialog.open();
