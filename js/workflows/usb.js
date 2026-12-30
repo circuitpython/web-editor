@@ -387,12 +387,10 @@ class USBWorkflow extends Workflow {
         device.addEventListener("disconnect", this._serialDisconnectCallback);
 
         console.log("Starting Read Loop");
-        // Pass reconnect=false: if the read loop bails out, the device is
-        // most likely gone (NetworkError: device has been lost). Trying to
-        // immediately connect() again would re-enter this method on a dead
-        // device and surface another unhandled NetworkError (#373).
-        this._readLoopPromise = this._readSerialLoop(device).catch(async error => {
-            if (this.repl === repl && this._serialDevice === device) {
+        // The read loop handles recoverable errors. Once the stream is gone,
+        // leave reconnecting to the user instead of reopening a lost device (#373).
+        this._readLoopPromise = this._readSerialLoop(device, repl).catch(async error => {
+            if (isCurrent()) {
                 console.warn("Read loop ended with error:", error);
                 await this.onDisconnected(null, false, true);
             }
@@ -483,31 +481,34 @@ print(binascii.hexlify(microcontroller.cpu.uid).decode('ascii').upper())`
         }
     }
 
-    async _readSerialLoop(device) {
-        console.log("Read Loop Init");
+    async _readSerialLoop(device, repl) {
         const messageEvent = new Event("message");
         const decoder = new TextDecoder();
 
-        if (device.readable) {
-            const reader = device.readable.getReader();
+        while (device.readable && this._serialDevice === device && this.repl === repl) {
+            const stream = device.readable;
+            const reader = stream.getReader();
             this.reader = reader;
-            console.log("Read Loop Started");
             try {
                 while (this.reader === reader) {
                     const {value, done} = await reader.read();
-                    if (done || this.reader !== reader) break;
+                    if (done || this.reader !== reader) return;
                     if (value) {
                         messageEvent.data = decoder.decode(value);
                         device.dispatchEvent(messageEvent);
                     }
                 }
+                return;
+            } catch (error) {
+                // Web Serial replaces readable after a framing, parity, or
+                // buffer error. Unplugging the device leaves no stream to read.
+                if (!device.readable || device.readable === stream) throw error;
+                console.warn("Serial read error, resuming on the new stream:", error);
             } finally {
                 reader.releaseLock();
                 if (this.reader === reader) this.reader = null;
             }
         }
-
-        console.log("Read Loop Stopped. Closing Serial Port.");
     }
 
     // Analyzes the error returned from the WebSerial API and returns human readable feedback.

@@ -129,11 +129,12 @@ class FileTransferClient {
         try {
             output = await this._repl.runCode(`
 def _cp_editor_version_info():
+    import sys
+    if sys.implementation.name != "circuitpython":
+        return
     import board
     import os
     info = os.uname()
-    if info.sysname != "CircuitPython":
-        return
     uid = ""
     try:
         import binascii

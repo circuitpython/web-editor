@@ -92,6 +92,40 @@ test("disconnect restores CIRCUITPY only when the serial port is still available
     assert.equal(workflow.connectionStatus(true), false);
 });
 
+test("a framing error can replace the reader and still allow a clean drive restore", async t => {
+    const workflow = await createWorkflow(t);
+    const {port} = serialPort();
+    const open = port.open;
+    let initialController;
+    port.open = async () => {
+        await open();
+        port.readable = new ReadableStream({
+            start(controller) { initialController = controller; },
+        });
+    };
+    await workflow._switchToDevice(port);
+    t.after(() => workflow.disconnectButtonHandler());
+    workflow._usbDriveDisabled = true;
+    const receive = t.mock.method(workflow.repl, "onSerialReceive", async () => {});
+    const restoreDrive = t.mock.method(workflow.repl, "enableUsbDrive", async () => true);
+
+    const original = port.readable;
+    port.readable = new ReadableStream({
+        start(controller) { controller.enqueue(new TextEncoder().encode(">>> ")); },
+    });
+    initialController.error(new DOMException("Serial framing error", "FramingError"));
+    await new Promise(resolve => setImmediate(resolve));
+
+    assert.equal(original.locked, false);
+    assert.equal(port.readable.locked, true);
+    assert.equal(receive.mock.calls[0]?.arguments[0].data, ">>> ");
+    assert.equal(workflow.connectionStatus(), true);
+    assert.equal(restoreDrive.mock.callCount(), 0);
+
+    await workflow.disconnectButtonHandler();
+    assert.equal(restoreDrive.mock.callCount(), 1);
+});
+
 test("reconnect uses a fresh REPL and keeps stale writes off the new port", async t => {
     const workflow = await createWorkflow(t);
     const first = serialPort();
