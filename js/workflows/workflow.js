@@ -95,9 +95,16 @@ class Workflow {
             this.chooseConnection = params.chooseConnectionFunc;
         }
 
-        this.repl.setTitle = this.setTerminalTitle.bind(this);
-        this.repl.writeToTerminal = this.writeToTerminal.bind(this);
-        this.repl.serialTransmit = this.serialTransmit.bind(this);
+        this._bindRepl(this.repl);
+    }
+
+    _bindRepl(repl) {
+        this.repl = repl;
+        repl.setTitle = this.setTerminalTitle.bind(this);
+        repl.writeToTerminal = this.writeToTerminal.bind(this);
+        repl.serialTransmit = data => {
+            if (this.repl === repl) return this.serialTransmit(data);
+        };
     }
 
     async initFileClient(fileClient) {
@@ -232,7 +239,7 @@ except OSError:
             let result = await this._okCancelDialog.open("Device is currently in safe mode. Reboot device?");
             if (result === "ok") {
                 console.log("Rebooting device from safe mode");
-                await this.rebootDevice();
+                return this.rebootDevice();
             }
         }
         await this._waitForHostFlush();

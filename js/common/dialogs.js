@@ -462,6 +462,11 @@ class DeviceInfoModal extends GenericModal {
         if (this._currentModal !== modal || this._fileHelper !== fileHelper) {
             return;
         }
+        if (!deviceInfo?.version && !deviceInfo?.board_name) {
+            modal.querySelector("#message").textContent =
+                "The board did not return device information. Close this dialog and select Info to try again.";
+            return;
+        }
         modal.querySelector("#version").textContent = deviceInfo.version;
         const boardLink = modal.querySelector("#board");
         boardLink.href = `https://circuitpython.org/board/${deviceInfo.board_id}/`;

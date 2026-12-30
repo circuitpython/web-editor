@@ -4,6 +4,7 @@ class FileTransferClient {
     constructor(connectionStatusCB, repl) {
         this.connectionStatus = connectionStatusCB;
         this._dirHandle = null;
+        this._repl = repl;
         this._fileops = new FileOps(repl, false);
         this._isReadOnly = null;
     }
@@ -88,18 +89,20 @@ class FileTransferClient {
     }
 
     async versionInfo() {
-        // Possibly open /boot_out.txt and read the version info
-        let versionInfo = {};
-        console.log("Reading version info");
-        let bootout = await this.readFile('/boot_out.txt', false);
-        console.log(bootout);
-        if (!bootout) {
-            console.error("Unable to read boot_out.txt");
-            return null;
+        if (!this.connectionStatus(true)) {
+            throw new Error("Unable to read device information. Not Connected.");
         }
+
+        // In safe mode the firmware does not write boot_out.txt, so it may
+        // be missing or describe a previous boot.
+        const runtimeInfo = await this._readRuntimeVersionInfo();
+        if (runtimeInfo) return runtimeInfo;
+
+        let bootout = await this.readFile('/boot_out.txt', false);
+        if (!bootout) return null;
         bootout += "\n";
 
-        // Add these items as they are found
+        const versionInfo = {};
         const searchItems = {
             version: /Adafruit CircuitPython (.*?) on/,
             build_date: /on ([0-9]{4}-[0-9]{2}-[0-9]{2});/,
@@ -117,7 +120,52 @@ class FileTransferClient {
             }
         }
 
-        return versionInfo;
+        return versionInfo.version || versionInfo.board_name ? versionInfo : null;
+    }
+
+    async _readRuntimeVersionInfo() {
+        const marker = "CP_EDITOR_VERSION\t";
+        let output;
+        try {
+            output = await this._repl.runCode(`
+def _cp_editor_version_info():
+    import board
+    import os
+    info = os.uname()
+    if info.sysname != "CircuitPython":
+        return
+    uid = ""
+    try:
+        import binascii
+        import microcontroller
+        uid = binascii.hexlify(microcontroller.cpu.uid).decode("ascii").upper()
+    except (ImportError, AttributeError):
+        pass
+    print("CP_EDITOR_VERSION", info.version, info.machine,
+          getattr(board, "board_id", ""), uid, sep="\\t")
+_cp_editor_version_info()
+del _cp_editor_version_info
+`);
+        } catch {
+            return null;
+        }
+
+        const response = output?.split(/\r?\n/).find(line => line.startsWith(marker));
+        if (!response) return null;
+
+        const [build, machine, boardId, uid] = response.slice(marker.length).split("\t");
+        const version = build.match(/^(.+) on (\d{4}-\d{2}-\d{2})$/);
+        const board = machine?.match(/^(.+) with (.+)$/);
+        if (!version || !board) return null;
+
+        return {
+            version: version[1],
+            build_date: version[2],
+            board_name: board[1],
+            mcu_name: board[2],
+            board_id: boardId || "",
+            uid: uid || "",
+        };
     }
 }
 
