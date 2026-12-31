@@ -1,7 +1,7 @@
 import {CONNTYPE, CONNSTATE} from '../constants.js';
 import {Workflow} from './workflow.js';
 import {GenericModal, DeviceInfoModal} from '../common/dialogs.js';
-import {FileOps} from '@adafruit/circuitpython-repl-js'; // Use this to determine which FileTransferClient to load
+import {FileOps, REPL} from '@adafruit/circuitpython-repl-js';
 import {FileTransferClient as ReplFileTransferClient} from '../common/repl-file-transfer.js';
 import {FileTransferClient as FSAPIFileTransferClient} from '../common/fsapi-file-transfer.js';
 import { isChromeOs, isLinux, isMicrosoftWindows } from '../common/utilities.js';
@@ -23,6 +23,7 @@ class USBWorkflow extends Workflow {
         this._uid = null;
         this._readLoopPromise = null;
         this._messageCallback = null;
+        this._serialDisconnectCallback = null;
         this._btnSelectHostFolderCallback = null;
         this._btnUseHostFolderCallback = null;
         this._usbDriveDisabled = false;
@@ -55,7 +56,7 @@ class USBWorkflow extends Workflow {
         await this.loadEditor();
     }
 
-    async onDisconnected(e, reconnect = true) {
+    async onDisconnected(e, reconnect = true, deviceLost = false) {
         // Guard against the disconnect callbacks firing twice (e.g. the
         // "disconnect" event AND the read-loop catch both call us when a
         // device is unplugged — see issue #373).
@@ -68,14 +69,19 @@ class USBWorkflow extends Workflow {
         // filesystem writable over the REPL by taking the CIRCUITPY USB drive
         // offline. Put the drive back before closing the serial connection so
         // it is available to the host again after a clean disconnect.
-        await this._restoreUsbDrive();
+        if (deviceLost) {
+            // The firmware restores the default drive state on the next boot.
+            this._usbDriveDisabled = false;
+        } else {
+            await this._restoreUsbDrive();
+        }
 
         // If we got here because the underlying device was lost (NetworkError),
         // the writable stream is errored and any further writes will throw
         // unhandled NetworkErrors. Force reconnect=false so we don't loop
         // back through connect() on a gone device; the user can click Connect
         // (which now remembers the last backend — issue #373) to try again.
-        let safeReconnect = reconnect;
+        let safeReconnect = reconnect && !deviceLost;
 
         if (this.reader) {
             try {
@@ -98,6 +104,8 @@ class USBWorkflow extends Workflow {
         }
 
         if (this._serialDevice) {
+            this._serialDevice.removeEventListener("message", this._messageCallback);
+            this._serialDevice.removeEventListener("disconnect", this._serialDisconnectCallback);
             try {
                 await this._serialDevice.close();
             } catch (error) {
@@ -115,32 +123,28 @@ class USBWorkflow extends Workflow {
     }
 
     async serialTransmit(msg) {
-        const encoder = new TextEncoder();
-        if (!this.writer) {
+        const writer = this.writer;
+        if (!writer) {
             return;
         }
-        const encMessage = encoder.encode(msg);
+        const encMessage = new TextEncoder().encode(msg);
 
         // Any of these awaits can reject with NetworkError if the device was
         // unplugged or otherwise lost (#373). We treat any of those as a
         // disconnect event and stop touching the writer instead of letting the
         // unhandled rejection escape (which used to spam the console at
         // script.js:592).
-        const handleTransmitError = async (err) => {
-            console.warn("Serial transmit error, treating as disconnect:", err);
-            // Don't try to reconnect automatically — the device is gone, and
-            // the user clicking Connect will pick up the last backend.
-            await this.onDisconnected(null, false);
-        };
-
         try {
-            await this.writer.ready;
-            if (!this.writer) return; // disconnected during await
-            await this.writer.write(encMessage);
-            if (!this.writer) return;
-            await this.writer.ready;
+            await writer.ready;
+            if (this.writer !== writer) return;
+            await writer.write(encMessage);
+            if (this.writer !== writer) return;
+            await writer.ready;
         } catch (err) {
-            await handleTransmitError(err);
+            if (this.writer === writer) {
+                console.warn("Serial transmit error, treating as disconnect:", err);
+                await this.onDisconnected(null, false, true);
+            }
         }
     }
 
@@ -328,13 +332,9 @@ class USBWorkflow extends Workflow {
         }
     }
 
-    async _trySerialFileTransfer() {
+    async _trySerialFileTransfer(repl) {
         try {
-            if (await this.showBusy(this.repl.tryDisableUsbDrive())) {
-                this._usbDriveDisabled = true;
-                console.log("CIRCUITPY USB drive disabled; using serial file transfer");
-                return true;
-            }
+            return await this.showBusy(repl.tryDisableUsbDrive());
         } catch (error) {
             console.warn("Unable to disable the CIRCUITPY USB drive:", error);
         }
@@ -364,39 +364,43 @@ class USBWorkflow extends Workflow {
 
     // Workflow specific Functions
     async _switchToDevice(device) {
-        device.removeEventListener("message", this._messageCallback);
-        this._messageCallback = this.onSerialReceive.bind(this);
+        await device.open({baudRate: 115200});
+        this._serialDevice = device;
+        // A reset can leave the old raw REPL waiting for a response. Its
+        // buffers and outstanding commands belong to the old USB connection.
+        const repl = new REPL();
+        this._bindRepl(repl);
+        const isCurrent = () => this.repl === repl && this._serialDevice === device && !this._isDisconnecting;
+        this._messageCallback = event => {
+            if (this.repl === repl) return repl.onSerialReceive(event);
+        };
         device.addEventListener("message", this._messageCallback);
 
-        let onDisconnect = async (e) => {
+        this._serialDisconnectCallback = async e => {
+            if (this.repl !== repl || this._serialDevice !== device) return;
             try {
-                await this.onDisconnected(e, false);
+                await this.onDisconnected(e, false, true);
             } catch (error) {
-                console.warn("Error calling onDisconnected (maybe already disconnected):", error);
+                console.warn("Error closing the lost serial device:", error);
             }
         };
-        device.removeEventListener("disconnect", onDisconnect);
-        device.addEventListener("disconnect", onDisconnect);
+        device.addEventListener("disconnect", this._serialDisconnectCallback);
 
-        this._serialDevice = device;
-        console.log("switch to", this._serialDevice);
-        await this._serialDevice.open({baudRate: 115200}); // Throws if something else is already connected or it isn't found.
         console.log("Starting Read Loop");
-        // Pass reconnect=false: if the read loop bails out, the device is
-        // most likely gone (NetworkError: device has been lost). Trying to
-        // immediately connect() again would re-enter this method on a dead
-        // device and surface another unhandled NetworkError (#373).
-        this._readLoopPromise = this._readSerialLoop().catch(
-            async function(error) {
+        // The read loop handles recoverable errors. Once the stream is gone,
+        // leave reconnecting to the user instead of reopening a lost device (#373).
+        this._readLoopPromise = this._readSerialLoop(device, repl).catch(async error => {
+            if (isCurrent()) {
                 console.warn("Read loop ended with error:", error);
-                await this.onDisconnected(null, false);
-            }.bind(this)
-        );
+                await this.onDisconnected(null, false, true);
+            }
+        });
 
-        if (this._serialDevice.writable) {
-            this.writer = this._serialDevice.writable.getWriter();
+        if (device.writable) {
+            this.writer = device.writable.getWriter();
             await this.writer.ready;
         }
+        if (!isCurrent()) return;
 
         // Mark as partially connected: serial is open but the file client is not yet
         // initialized. We must not advertise CONNSTATE.connected here because callers
@@ -405,16 +409,23 @@ class USBWorkflow extends Workflow {
         this.updateConnected(CONNSTATE.partial);
 
         // At this point we should see if we should init the file client and check if have a saved dir handle
-        let fileops = new FileOps(this.repl, false);
-        if (await this.showBusy(fileops.isReadOnly())) {
-            if (await this._trySerialFileTransfer()) {
-                this.initFileClient(new ReplFileTransferClient(this.connectionStatus.bind(this), this.repl));
+        const fileops = new FileOps(repl, false);
+        const readOnly = await this.showBusy(fileops.isReadOnly());
+        if (!isCurrent()) return;
+        if (readOnly) {
+            const useSerial = await this._trySerialFileTransfer(repl);
+            if (!isCurrent()) return;
+            if (useSerial) {
+                this._usbDriveDisabled = true;
+                console.log("CIRCUITPY USB drive disabled; using serial file transfer");
+                this.initFileClient(new ReplFileTransferClient(this.connectionStatus.bind(this), repl));
                 this.onConnected();
                 return;
             }
 
             // UID Only needed for matching the CIRCUITPY drive with the Serial Terminal
             await this.showBusy(this._getDeviceUid());
+            if (!isCurrent()) return;
             let modal = this.connectDialog.getModal();
 
             // Show the last step
@@ -427,6 +438,7 @@ class USBWorkflow extends Workflow {
             this.initFileClient(new FSAPIFileTransferClient(this.connectionStatus.bind(this), this._uid));
             const fileClient = this.fileHelper.getFileClient();
             const result = await fileClient.loadSavedDirHandle();
+            if (!isCurrent()) return;
             if (result) {
                 console.log("Successfully loaded directory:", fileClient.getWorkingDirectoryName());
                 await this._hostFolderChanged();
@@ -439,7 +451,7 @@ class USBWorkflow extends Workflow {
             // the connect dialog instead of dereferencing a half-initialized fileHelper.
         } else {
             // File System is writable, so we can use the REPL File Transfer Client
-            this.initFileClient(new ReplFileTransferClient(this.connectionStatus.bind(this), this.repl));
+            this.initFileClient(new ReplFileTransferClient(this.connectionStatus.bind(this), repl));
             //await this.fileHelper.listDir('/');
             this.onConnected();
         }
@@ -469,32 +481,34 @@ print(binascii.hexlify(microcontroller.cpu.uid).decode('ascii').upper())`
         }
     }
 
-    async _readSerialLoop() {
-        console.log("Read Loop Init");
-        if (!this._serialDevice) {
-            return;
-        }
-
+    async _readSerialLoop(device, repl) {
         const messageEvent = new Event("message");
         const decoder = new TextDecoder();
 
-        if (this._serialDevice.readable) {
-            this.reader = this._serialDevice.readable.getReader();
-            console.log("Read Loop Started");
-            while (true) {
-                const {value, done} = await this.reader.read();
-                if (value) {
-                    messageEvent.data = decoder.decode(value);
-                    this._serialDevice.dispatchEvent(messageEvent);
+        while (device.readable && this._serialDevice === device && this.repl === repl) {
+            const stream = device.readable;
+            const reader = stream.getReader();
+            this.reader = reader;
+            try {
+                while (this.reader === reader) {
+                    const {value, done} = await reader.read();
+                    if (done || this.reader !== reader) return;
+                    if (value) {
+                        messageEvent.data = decoder.decode(value);
+                        device.dispatchEvent(messageEvent);
+                    }
                 }
-                if (done) {
-                    this.reader.releaseLock();
-                    break;
-                }
+                return;
+            } catch (error) {
+                // Web Serial replaces readable after a framing, parity, or
+                // buffer error. Unplugging the device leaves no stream to read.
+                if (!device.readable || device.readable === stream) throw error;
+                console.warn("Serial read error, resuming on the new stream:", error);
+            } finally {
+                reader.releaseLock();
+                if (this.reader === reader) this.reader = null;
             }
         }
-
-        console.log("Read Loop Stopped. Closing Serial Port.");
     }
 
     // Analyzes the error returned from the WebSerial API and returns human readable feedback.
